@@ -7,15 +7,17 @@ Builds the universal, offline-capable AegisWarp release assets:
   * SHA256SUMS-v<version>.txt                 (checksums for every asset)
 
 .DESCRIPTION
-The setup is built around the single self-contained App\AegisWarp.exe payload and
-adds everything a clean Windows 10/11 PC needs so that "it just works" without a
-network connection:
+The setup is a self-extracting 7-Zip (SFX) package built around the single
+self-contained App\AegisWarp.exe payload. It adds everything a clean Windows
+10/11 PC needs so that "it just works" without a network connection:
 
   * Windows App SDK 1.8 runtime  -> prereqs\WindowsAppRuntimeInstall-x64.exe
   * Visual C++ 2015-2022 x64 CRT -> application-local vcruntime140*.dll in App\
   * install.cmd / bootstrap.ps1  -> prerequisite check + interactive setup menu
 
 Nothing in the product itself is modified; the script only stages and packages.
+Requires 7-Zip (7z.exe) on the build machine. The small self-extraction stub
+(7zSD.sfx) is downloaded once into out\installer\tools and cached there.
 
 .EXAMPLE
 powershell -NoProfile -ExecutionPolicy Bypass -File installer\build-universal-setup.ps1 -Version 0.1.0
@@ -29,6 +31,7 @@ param(
 [string]$OutDir = '',
 [string]$PrereqInstaller = '',
 [string]$PrereqUrl = 'https://aka.ms/windowsappsdk/1.8/latest/windowsappruntimeinstall-x64.exe',
+[string]$SfxSourceUrl = 'https://www.7-zip.org/a/7z920_extra.7z',
 [switch]$SkipPackage,
 [switch]$SkipPrereq
 )
@@ -38,7 +41,6 @@ $ErrorActionPreference = 'Stop'
 
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 $InstallerDir = $PSScriptRoot
-$NewLine = [Environment]::NewLine
 
 if ([string]::IsNullOrWhiteSpace($SourceZip)) {
 $SourceZip = Join-Path $RepoRoot ("out\package\AegisWarp-v{0}-win-x64.zip" -f $Version)
@@ -114,7 +116,7 @@ if ($hit -and ($result -notcontains $hit.FullName)) { $result += $hit.FullName }
 }
 if ($result.Count -lt $names.Count) {
 foreach ($name in $names) {
-$sys = Join-Path $env:SystemRoot ("System32\{0}" -f $name)
+$sys = Join-Path $env:SystemRoot ('System32\' + $name)
 if ((Test-Path -LiteralPath $sys) -and ($result -notcontains $sys)) { $result += $sys }
 }
 }
@@ -151,8 +153,8 @@ if (-not (Test-Path -LiteralPath $RuntimeInstaller)) {
 if ($SkipPrereq) {
 Write-Host 'Skipping prerequisite bundling (-SkipPrereq).' -ForegroundColor Yellow
 } else {
-Write-Host "Downloading Windows App SDK runtime installer ..." -ForegroundColor Cyan
-$tmp = Join-Path $env:TEMP ("WindowsAppRuntimeInstall-" + [System.Guid]::NewGuid().ToString('N') + '.exe')
+Write-Host 'Downloading Windows App SDK runtime installer ...' -ForegroundColor Cyan
+$tmp = Join-Path $env:TEMP ('WindowsAppRuntimeInstall-' + [System.Guid]::NewGuid().ToString('N') + '.exe')
 try {
 $curl = Get-Command curl.exe -ErrorAction SilentlyContinue
 if ($curl) {
@@ -198,78 +200,100 @@ Compress-Archive -Path (Join-Path $PortableStage '*') -DestinationPath $Portable
 Remove-Item -LiteralPath $PortableStage -Recurse -Force -ErrorAction SilentlyContinue
 
 # ---------------------------------------------------------------------------
-# 6. Self-extracting setup (IExpress ships with every Windows 10/11)
+# 6. Self-extracting setup (7-Zip SFX: sfx stub + config + payload archive)
 # ---------------------------------------------------------------------------
 
-$IExpress = Join-Path $env:SystemRoot 'System32\iexpress.exe'
-if (-not (Test-Path -LiteralPath $IExpress)) {
-$IExpress = Join-Path $env:SystemRoot 'SysWOW64\iexpress.exe'
+$SevenZip = $null
+$candidate = Get-Command 7z.exe -ErrorAction SilentlyContinue
+if ($candidate) {
+$SevenZip = $candidate.Source
+} elseif (Test-Path -LiteralPath (Join-Path $env:ProgramFiles '7-Zip\7z.exe')) {
+$SevenZip = Join-Path $env:ProgramFiles '7-Zip\7z.exe'
 }
-if (-not (Test-Path -LiteralPath $IExpress)) {
-throw 'iexpress.exe was not found on this machine; it is required to build the Setup.exe.'
+if (-not $SevenZip) {
+throw '7z.exe was not found. Install 7-Zip (https://www.7-zip.org/) and re-run this script.'
+}
+
+$ToolsDir = Join-Path $RepoRoot 'out\installer\tools'
+New-Item -ItemType Directory -Path $ToolsDir -Force | Out-Null
+$SfxStub = Join-Path $ToolsDir '7zSD.sfx'
+
+if (-not (Test-Path -LiteralPath $SfxStub)) {
+Write-Host 'Downloading 7-Zip SFX stub (7zSD.sfx) ...' -ForegroundColor Cyan
+$extraPkg = Join-Path $env:TEMP ('7zextra-' + [System.Guid]::NewGuid().ToString('N') + '.7z')
+$extraDir = Join-Path $ToolsDir 'sfx-extra'
+try {
+$curl = Get-Command curl.exe -ErrorAction SilentlyContinue
+if ($curl) {
+& $curl.Source -L --fail --silent --show-error --retry 3 --connect-timeout 30 -o $extraPkg $SfxSourceUrl
+if ($LASTEXITCODE -ne 0) { throw "curl.exe exited with $LASTEXITCODE" }
+} else {
+Invoke-WebRequest -Uri $SfxSourceUrl -OutFile $extraPkg -UseBasicParsing
+}
+if (Test-Path -LiteralPath $extraDir) { Remove-Item -LiteralPath $extraDir -Recurse -Force }
+& $SevenZip x $extraPkg ('-o' + $extraDir) -y | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "7z.exe could not extract the SFX stub package ($LASTEXITCODE)." }
+$found = Get-ChildItem -LiteralPath $extraDir -Recurse -Filter '7zSD.sfx' -File | Select-Object -First 1
+if (-not $found) { throw 'The downloaded 7-Zip Extra package did not contain 7zSD.sfx.' }
+Copy-Item -LiteralPath $found.FullName -Destination $SfxStub -Force
+} finally {
+if (Test-Path -LiteralPath $extraPkg) { Remove-Item -LiteralPath $extraPkg -Force -ErrorAction SilentlyContinue }
+if (Test-Path -LiteralPath $extraDir) { Remove-Item -LiteralPath $extraDir -Recurse -Force -ErrorAction SilentlyContinue }
+}
 }
 
 $SetupExe = Join-Path $OutDir ("AegisWarp-v{0}-Setup.exe" -f $Version)
 if (Test-Path -LiteralPath $SetupExe) { Remove-Item -LiteralPath $SetupExe -Force }
 
-$Files = @(Get-ChildItem -LiteralPath $StageRoot -Recurse -File | Sort-Object { $_.FullName.Substring($StageRoot.Length + 1) })
-Write-Host ("Building self-extracting setup with {0} files ..." -f $Files.Count) -ForegroundColor Cyan
+$PayloadArchive = Join-Path $RepoRoot 'out\installer\setup-payload.7z'
+if (Test-Path -LiteralPath $PayloadArchive) { Remove-Item -LiteralPath $PayloadArchive -Force }
 
-$fileLines = New-Object System.Collections.Generic.List[string]
-$entryLines = New-Object System.Collections.Generic.List[string]
-$index = 0
-foreach ($f in $Files) {
-$rel = $f.FullName.Substring($StageRoot.Length + 1).Replace('/', '\')
-$fileLines.Add(('FILE{0}="{1}"' -f $index, $rel))
-$entryLines.Add(('%FILE{0}%=' -f $index))
-$index++
+Write-Host 'Compressing payload (7z/LZMA2) ...' -ForegroundColor Cyan
+Push-Location $StageRoot
+try {
+& $SevenZip a -t7z $PayloadArchive '*' '-mx=5' '-mmt=on' '-y' | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "7z.exe failed to create the payload archive ($LASTEXITCODE)." }
+} finally {
+Pop-Location
+}
+if (-not (Test-Path -LiteralPath $PayloadArchive)) {
+throw 'Payload archive was not created.'
 }
 
-$sed = @"
-[Version]
-Class=IEXPRESS
-SED_VERSION=10
-[Options]
-PackagePurpose=InstallApp
-UseLongFileName=1
-HideAnimateAppWindow=1
-ShowInstallProgramWindow=0
-InstallPrompt=
-FinishMessage=
-PostInstallCmd=
-AppLaunched=cmd.exe /c install.cmd
-RebootMode=N
-TargetName=$SetupExe
-AdminQuietInstCmd=
-UserQuietInstCmd=
-SourceFiles=SourceFiles
-[Strings]
-$($fileLines -join $NewLine)
-[SourceFiles]
-SourceFiles0=$StageRoot\
-[SourceFiles0]
-$($entryLines -join $NewLine)
-"@
+$configLines = @(
+';!@Install@!UTF-8!',
+('Title="AegisWarp ' + $Version + ' Setup"'),
+'RunProgram="install.cmd"',
+'GUIMode="2"',
+';!@InstallEnd@!'
+)
+$ConfigPath = Join-Path $RepoRoot 'out\installer\setup-config.txt'
+[System.IO.File]::WriteAllLines($ConfigPath, $configLines, (New-Object System.Text.UTF8Encoding($false)))
 
-$sedPath = Join-Path $RepoRoot 'out\installer\setup-universal.sed'
-Set-Content -LiteralPath $sedPath -Value $sed -Encoding ASCII
-
-Write-Host 'Running IExpress ...' -ForegroundColor Cyan
-$iexpressArgs = '/N /Q "' + $sedPath + '"'
-$proc = Start-Process -FilePath $IExpress -ArgumentList $iexpressArgs -Wait -PassThru -NoNewWindow
-if ($proc.ExitCode -ne 0) {
-throw "IExpress failed with exit code $($proc.ExitCode)."
+Write-Host 'Assembling self-extracting Setup.exe ...' -ForegroundColor Cyan
+$outStream = [System.IO.File]::Create($SetupExe)
+try {
+foreach ($part in @($SfxStub, $ConfigPath, $PayloadArchive)) {
+$inStream = [System.IO.File]::OpenRead($part)
+try { $inStream.CopyTo($outStream) } finally { $inStream.Dispose() }
 }
+} finally {
+$outStream.Dispose()
+}
+Remove-Item -LiteralPath $PayloadArchive -Force -ErrorAction SilentlyContinue
+
 if (-not (Test-Path -LiteralPath $SetupExe)) {
-throw "IExpress did not produce '$SetupExe'."
+throw "Self-extracting setup was not produced at '$SetupExe'."
 }
+$setupMb = (Get-Item -LiteralPath $SetupExe).Length / 1MB
+Write-Host ("Setup.exe built ({0:N1} MB)." -f $setupMb) -ForegroundColor Cyan
 
 # ---------------------------------------------------------------------------
 # 7. Checksums
 # ---------------------------------------------------------------------------
 
 Write-Host 'Generating SHA256SUMS ...' -ForegroundColor Cyan
-$assets = @($SetupExe, $PortableZip, $SourceZip) | Where-Object { Test-Path -LiteralPath $_ }
+$assets = @($SetupExe, $PortableZip) | Where-Object { Test-Path -LiteralPath $_ }
 $sums = foreach ($a in $assets) {
 $hash = (Get-FileHash -LiteralPath $a -Algorithm SHA256).Hash.ToLowerInvariant()
 '{0} {1}' -f $hash, (Split-Path -Leaf $a)

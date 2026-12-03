@@ -242,10 +242,12 @@ Write-Host ''
 Write-Host $T.Done -ForegroundColor Cyan
 Write-Host ''
 
-$setupArgs = @()
+# Forward the raw argument list through a native PowerShell invocation so that
+# named parameters (-Action Install, -Silent, ...) bind correctly inside setup.ps1.
+$setupArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $setup)
 foreach ($a in $Forward) { $setupArgs += $a }
 
-& $setup @setupArgs
+& $PSHOME\powershell.exe @setupArgs
 exit $LASTEXITCODE
 } catch {
 Write-Host ''

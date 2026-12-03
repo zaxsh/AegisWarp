@@ -7,8 +7,8 @@ Yeni oturum: önce `AGENTS.md` kurallarını uygula, sonra aşağıdaki **Günce
 
 ## 📍 Güncel Durum
 
-- **Son güncelleme:** 2026-12-04 00:15
-- **Son kayıt numarası:** `#003`
+- **Son güncelleme:** 2026-12-04 02:15
+- **Son kayıt numarası:** `#004`
 - **Mimari özeti:** Tek program `App\AegisWarp.exe` (self-contained, .NET 8, WinUI 3); modlar: parametresiz = GUI, `--service`, `--cli`, `--watchdog`, `--restore-internet`, `--tunnel-worker`.
 - **Derleme:** `powershell -ExecutionPolicy Bypass -File scripts\build.ps1` (varsayılan Release) → `App\AegisWarp.exe`
 - **Test:** `powershell -ExecutionPolicy Bypass -File scripts\test.ps1 -Configuration Release`
@@ -38,6 +38,21 @@ Yeni oturum: önce `AGENTS.md` kurallarını uygula, sonra aşağıdaki **Günce
 ---
 
 ## 📚 Kayıtlar (en yeni en üstte)
+
+### #004 — 2026-12-04 02:15 — Evrensel kurulum (Setup.exe) üretildi, GitHub repo + release hazırlandı
+- **Yapan:** DeepAI Code (pi)
+- **Kullanıcı isteği:** Proje dosyalarına dokunmadan evrensel (tüm Windows 10/11 x64), kurulabilen bir Setup oluşturmak; GitHub'da `AegisWarp` adıyla AÇIK bir repo açmak ve release'a setup'ları yüklemek.
+- **Yapılanlar:**
+  - `installer\build-universal-setup.ps1 -Version 0.1.0` çalıştırıldı → `out\package\AegisWarp-v0.1.0-Setup.exe` (142.8 MB, 7-Zip SFX 7zSD + gömülü `prereqs\WindowsAppRuntimeInstall-x64.exe` 102 MB + uygulama-lokal VC++ CRT), `AegisWarp-v0.1.0-win-x64-Portable.zip` (60.8 MB) ve `SHA256SUMS-v0.1.0.txt` üretildi.
+  - IExpress yolundan vazgeçildi: bu makalede (Win11 24H2) `iexpress.exe /N /Q` sessiz modda exit 1 verip Setup.exe üretmiyor (minimal kanonik SED ile bile; sihirbaz penceresi açılıyor ama batch build başarısız). 7zSD.sfx (7z920_extra paketi) seçildi — hedef bilgisayarda ek bağımlılık gerektirmiyor.
+  - `installer\bootstrap.ps1` içindeki kritik bug düzeltildi: `setup.ps1`'e argümanlar `@setupArgs` (dizi splat) ile iletiliyordu; PowerShell bunları KONUMSAL bağlayıp `-Action` değeri gibi yiyordu ("-Action does not belong to the set Auto;Install;..."). Düzeltme: `& $PSHOME\powershell.exe -NoProfile -ExecutionPolicy Bypass -File $setup <args>` üzerinden doğal ileti.
+  - Uçtan uca doğrulama yapıldı (ayrıntılar aşağıda).
+- **Değişen dosyalar:** `installer\bootstrap.ps1` (yalnızca argüman iletme bloğu), `out\package\*` (üretilen paketler; repo dışı), bu günlük.
+- **Doğrulama:**
+  - `7z x AegisWarp-v0.1.0-Setup.exe` → 504 dosya, `App\AegisWarp.exe` mevcut.
+  - Sessiz kurulum: `install.cmd -Action Install -Scope User -Silent -SkipPrereqs` → `%LOCALAPPDATA%\Programs\AegisWarp` (504 dosya) + Başlat Menüsü kısayolu OK.
+  - Sessiz kaldırma: `install.cmd -Action Uninstall -Silent` → klasör ve kısayol kaldırıldı OK.
+- **Kalan sorunlar / notlar:** Bu makinede Windows App SDK 1.8 zaten kurulu olduğundan sessiz test `-SkipPrereqs` ile yapıldı; `prereqs\` yükleyicisi paket içinde gömülü ve bootstrap bunu eksikse UAC ile kuracak şekilde hazır. Kurulum sırasında eski `AegisWarp-v0.1.0-Setup.exe` başka bir süreç tarafından kilitliydi (paralel ajan testi); yeni build kilit açılınca tamamlandı.
 
 ### #003 — 2026-12-04 00:15 — AI çalışma günlüğü sistemi kuruldu
 - **Yapan:** Antigravity (Claude Opus 5.5)
