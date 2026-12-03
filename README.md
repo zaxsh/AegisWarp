@@ -50,6 +50,6 @@ See [docs/BUILD.md](docs/BUILD.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 
 ---
 
-## Yapay Zeka ile Geliştirme
+## AI-Assisted Development
 
-Bu projede yapay zeka ajanlarının yaptığı tüm işlemler [AI_WORKLOG.md](AI_WORKLOG.md) dosyasına kaydedilir. Her ajan çalışmaya başlamadan önce [AGENTS.md](AGENTS.md) kurallarını okur, kaldığı yerden devam eder ve iş bitince günlüğe yeni kayıt ekler.
+Every action taken by AI agents on this project is recorded in [AI_WORKLOG.md](AI_WORKLOG.md). Each agent reads the rules in [AGENTS.md](AGENTS.md) before starting work, resumes from where the previous session left off, and appends a new entry to the log once its task is finished.

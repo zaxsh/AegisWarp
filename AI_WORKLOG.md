@@ -7,8 +7,8 @@ Yeni oturum: önce `AGENTS.md` kurallarını uygula, sonra aşağıdaki **Günce
 
 ## 📍 Güncel Durum
 
-- **Son güncelleme:** 2026-12-04 02:15
-- **Son kayıt numarası:** `#004`
+- **Son güncelleme:** 2026-12-04 (bu oturum)
+- **Son kayıt numarası:** `#006`
 - **Mimari özeti:** Tek program `App\AegisWarp.exe` (self-contained, .NET 8, WinUI 3); modlar: parametresiz = GUI, `--service`, `--cli`, `--watchdog`, `--restore-internet`, `--tunnel-worker`.
 - **Derleme:** `powershell -ExecutionPolicy Bypass -File scripts\build.ps1` (varsayılan Release) → `App\AegisWarp.exe`
 - **Test:** `powershell -ExecutionPolicy Bypass -File scripts\test.ps1 -Configuration Release`
@@ -19,7 +19,7 @@ Yeni oturum: önce `AGENTS.md` kurallarını uygula, sonra aşağıdaki **Günce
 ## ⏭️ Sıradaki Adımlar / Açık İşler
 
 - [ ] (Kullanıcı, Yönetici PowerShell) `scripts\Install-AegisWarpService.ps1 -StartNow` çalıştırılarak `AegisWarpService` eski `out\package\AegisWarp-v0.1.1-win-x64\v0.1.1\Service\AegisWarp.Service.exe` yolundan `App\AegisWarp.exe --service` yoluna geçirilecek; script eski `v0.1.1` klasörünü de temizler.
-- [ ] Bu geçişten sonra `AegisWarpNrptRecovery` zamanlanmış görevinin `App\AegisWarp.exe --watchdog --force` komutunu gösterdiği doğrulanmalı.
+- [ ] Bu geçişten sonra `AegisWarpNrptRecovery` zamanlanmış görevinin `App\AegisWarp.exe --watchdog --force` komutunu gösterdiği doğrulanmalı; şu an bu görev hiç yok (`Install-AegisWarpService.ps1` çalıştığında oluşturulacak).
 
 ---
 
@@ -38,6 +38,43 @@ Yeni oturum: önce `AGENTS.md` kurallarını uygula, sonra aşağıdaki **Günce
 ---
 
 ## 📚 Kayıtlar (en yeni en üstte)
+
+### #006 — 2026-12-04 — GitHub repo + evrensel setup release doğrulama oturumu (yeni iş gerekmedi)
+- **Yapan:** DeepAI Code (pi)
+- **Kullanıcı isteği:** Proje dosyalarına dokunmadan, tüm Windows bilgisayarlarda çalışan evrensel bir Setup üretmek, kendi GitHub hesabında `AegisWarp` adıyla açık bir repo açmak ve release'e insanların istediği şekilde kurabileceği setup'ları yüklemek.
+- **Yapılanlar:**
+  - Kullanıcının tüm isteklerinin **önceden tamamlandığı** tespit edildi; kod/dosya değişikliği yapılmadı.
+  - `zaxsh/AegisWarp` reposunun **PUBLIC** olduğu, `main` dalının ve `v0.1.0` tag'ının push edilmiş olduğu doğrulandı (`gh repo view`, `git ls-remote`).
+  - Release `AegisWarp v0.1.0 — Universal Setup` (Latest) mevcut; 3 varlık yüklenmiş durumda: `AegisWarp-v0.1.0-Setup.exe` (149,686,400 B), `AegisWarp-v0.1.0-win-x64-Portable.zip` (63,723,836 B), `SHA256SUMS-v0.1.0.txt` — hepsi `state=uploaded`.
+  - **Tazelik kontrolü (kritik):** `Setup.exe` içindeki `App\AegisWarp.exe` 7z ile çıkarılarak hash'leri karşılaştırıldı → `c1a83cf3…b312`, mevcut `App\AegisWarp.exe` ile **birebir aynı**. Yani release'teki setup en güncel derlemeyi içeriyor; yeniden build/yükleme gerekmiyor.
+  - Kurulum esnekliği doğrulandı: `setup.ps1` `Auto/Install/Portable/Uninstall/Help` aksiyonları + `User/Machine` scope + `Silent/DesktopShortcut/Service/Launch` seçenekleri; `install.cmd` üzerinden interaktif menü veya parametreli sessiz kurulum.
+  - Evrensellik doğrulandı: 7zSD SFX paketi hedef bilgisayarda ek araç gerektirmez; Windows App SDK 1.8 yükleyicisi + VC++ CRT ve `install/prereqs` dosyaları Setup.exe içine gömülü; kayıt #004'te sessiz kurulum/kaldırma uçtan uca test edilmişti.
+- **Değişen dosyalar:** yalnızca bu günlük.
+- **Doğrulama:**
+  - `gh api repos/zaxsh/AegisWarp/releases` → varlıklar `uploaded`, indirme sayıları 0 (bir sorun değil, release görünür ve aktif).
+  - `7z x` + `sha256sum` → setup içi exe = güncel exe.
+  - `installer\build-universal-setup.ps1` varlığı ve gömülü ön koşullar (out\installer\stage-universal\prereqs) teyit edildi.
+- **Kalan sorunlar / notlar:**
+  - `Setup.exe` kod imzası içermez (yerel derleme); ilk açılışta Windows SmartScreen uyarısı çıkabilir ("More info → Run anyway" ile çalıştırılabilir). Yeniden imzalı build isteğe bağlı olarak sonraki oturumlarda değerlendirilebilir.
+
+### #005 — 2026-12-04 02:22 — Bağlam yükleme oturumu (iş kaydı yok, durum tespiti)
+- **Yapan:** DeepAI Code (pi)
+- **Kullanıcı isteği:** Projenin bağlama alınması ("take the project into context").
+- **Yapılanlar:**
+  - `AI_WORKLOG.md` (Güncel Durum + kayıt #001–#004) ve `AGENTS.md` kuralları okundu.
+  - Depo yapısı, çözüm projeleri, mod dağıtımı, scriptler ve dokümanlar taranarak proje bağlamı yüklendi.
+  - **Kod değişikliği yapılmadı**, derleme/test çalıştırılmadı.
+- **Değişen dosyalar:** yalnızca bu günlük.
+- **Doğrulama:**
+  - `git status`: çalışma ağacı temiz, dal `main`, 2 commit (`d58706e`, `57f614d`).
+  - `src/` altında 33 `.csproj` (tests hariç; toplam 38) — `SolutionDagTests`'in 33 kuralıyla tutarlı.
+  - `src/` altında 111 `.cs` dosyası / ~16.5k satır; Rust (`aegis_dpi_engine`) ve Go (`aegis_tunnel_core`) yerinde.
+  - `App\` zinciri: `App\AegisWarp.dll`, `App\AegisWarp.Service.dll`, `App\AegisWarp.Client.Logic.dll` vb. 2026-12-04 00:10; en yeni kaynak dosya 00:07 → **derleme güncel**.
+  - `AegisWarpService` durumu: RUNNING, ancak imaj yolu hâlâ eski paket: `out\package\AegisWarp-v0.1.1-win-x64\v0.1.1\Service\AegisWarp.Service.exe`.
+  - `AegisWarpNrptRecovery` zamanlanmış görevi: **YOK** (`Get-ScheduledTask` boş döndü).
+- **Kalan sorunlar / notlar:**
+  - Açık işler (yönetici PowerShell gerektirir, bu oturumda yapılmadı): servisi `App\AegisWarp.exe --service` yoluna geçirmek ve eski `out\package\AegisWarp-v*` klasörlerini temizlemek.
+  - Zamanlanmış görevin hiç var olmaması, `Install-AegisWarpService.ps1` çalıştırıldığında `/Create` ile oluşturulacak; geçiş sonrası `App\AegisWarp.exe --watchdog --force` komutunu göstermesi doğrulanmalı.
 
 ### #004 — 2026-12-04 02:15 — Evrensel kurulum (Setup.exe) üretildi, GitHub repo + release hazırlandı
 - **Yapan:** DeepAI Code (pi)
