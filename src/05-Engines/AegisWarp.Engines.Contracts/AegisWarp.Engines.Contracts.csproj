@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>AegisWarp.Engines.Contracts</AssemblyName>
+    <RootNamespace>AegisWarp.Engines.Contracts</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\00-Shared\AegisWarp.Common.Core\AegisWarp.Common.Core.csproj" />
+    <ProjectReference Include="..\..\02-CryptoDnsNetShield\AegisWarp.Crypto.Contracts\AegisWarp.Crypto.Contracts.csproj" />
+    <ProjectReference Include="..\..\02-CryptoDnsNetShield\AegisWarp.Dns.Contracts\AegisWarp.Dns.Contracts.csproj" />
+    <ProjectReference Include="..\..\03-Configuration\AegisWarp.Configurations.Contracts\AegisWarp.Configurations.Contracts.csproj" />
+  </ItemGroup>
+</Project>

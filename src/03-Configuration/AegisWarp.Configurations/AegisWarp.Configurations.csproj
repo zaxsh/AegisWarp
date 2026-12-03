@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>AegisWarp.Configurations</AssemblyName>
+    <RootNamespace>AegisWarp.Configurations</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\00-Shared\AegisWarp.Common.Core\AegisWarp.Common.Core.csproj" />
+    <ProjectReference Include="..\..\00-Shared\AegisWarp.Common.Installers\AegisWarp.Common.Installers.csproj" />
+    <ProjectReference Include="..\..\00-Shared\AegisWarp.Logging.Contracts\AegisWarp.Logging.Contracts.csproj" />
+    <ProjectReference Include="..\..\00-Shared\AegisWarp.Serialization.Contracts\AegisWarp.Serialization.Contracts.csproj" />
+    <ProjectReference Include="..\AegisWarp.Configurations.Contracts\AegisWarp.Configurations.Contracts.csproj" />
+  </ItemGroup>
+</Project>

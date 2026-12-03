@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>AegisWarp.ProcessCommunication.Client</AssemblyName>
+    <RootNamespace>AegisWarp.ProcessCommunication.Client</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Grpc.Net.Client" />
+    <PackageReference Include="protobuf-net.Grpc" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\00-Shared\AegisWarp.Common.Core\AegisWarp.Common.Core.csproj" />
+    <ProjectReference Include="..\..\00-Shared\AegisWarp.Common.Installers\AegisWarp.Common.Installers.csproj" />
+    <ProjectReference Include="..\..\00-Shared\AegisWarp.Logging.Contracts\AegisWarp.Logging.Contracts.csproj" />
+    <ProjectReference Include="..\..\01-OS\AegisWarp.OperatingSystems.Contracts\AegisWarp.OperatingSystems.Contracts.csproj" />
+    <ProjectReference Include="..\AegisWarp.ProcessCommunication.Common\AegisWarp.ProcessCommunication.Common.csproj" />
+    <ProjectReference Include="..\AegisWarp.ProcessCommunication.Contracts\AegisWarp.ProcessCommunication.Contracts.csproj" />
+  </ItemGroup>
+</Project>

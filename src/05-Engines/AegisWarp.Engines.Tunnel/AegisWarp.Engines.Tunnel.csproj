@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>AegisWarp.Engines.Tunnel</AssemblyName>
+    <RootNamespace>AegisWarp.Engines.Tunnel</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\00-Shared\AegisWarp.Common.Core\AegisWarp.Common.Core.csproj" />
+    <ProjectReference Include="..\..\00-Shared\AegisWarp.Common.Installers\AegisWarp.Common.Installers.csproj" />
+    <ProjectReference Include="..\..\00-Shared\AegisWarp.Logging.Contracts\AegisWarp.Logging.Contracts.csproj" />
+    <ProjectReference Include="..\..\00-Shared\AegisWarp.Serialization.Contracts\AegisWarp.Serialization.Contracts.csproj" />
+    <ProjectReference Include="..\..\01-OS\AegisWarp.Native\AegisWarp.Native.csproj" />
+    <ProjectReference Include="..\..\01-OS\AegisWarp.OperatingSystems.Contracts\AegisWarp.OperatingSystems.Contracts.csproj" />
+    <ProjectReference Include="..\..\02-CryptoDnsNetShield\AegisWarp.Crypto.Contracts\AegisWarp.Crypto.Contracts.csproj" />
+    <ProjectReference Include="..\..\02-CryptoDnsNetShield\AegisWarp.Dns.Contracts\AegisWarp.Dns.Contracts.csproj" />
+    <ProjectReference Include="..\..\03-Configuration\AegisWarp.Configurations.Contracts\AegisWarp.Configurations.Contracts.csproj" />
+    <ProjectReference Include="..\AegisWarp.Engines.Contracts\AegisWarp.Engines.Contracts.csproj" />
+  </ItemGroup>
+</Project>

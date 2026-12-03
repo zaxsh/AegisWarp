@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>AegisWarp.Client.EventMessaging</AssemblyName>
+    <RootNamespace>AegisWarp.Client.EventMessaging</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Autofac" />
+    <PackageReference Include="CommunityToolkit.Mvvm" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\00-Shared\AegisWarp.Common.Installers\AegisWarp.Common.Installers.csproj" />
+  </ItemGroup>
+</Project>

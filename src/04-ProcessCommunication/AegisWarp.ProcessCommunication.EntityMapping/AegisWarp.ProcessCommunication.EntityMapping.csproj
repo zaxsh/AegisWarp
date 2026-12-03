@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>AegisWarp.ProcessCommunication.EntityMapping</AssemblyName>
+    <RootNamespace>AegisWarp.ProcessCommunication.EntityMapping</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\00-Shared\AegisWarp.Common.Core\AegisWarp.Common.Core.csproj" />
+    <ProjectReference Include="..\..\00-Shared\AegisWarp.Common.Installers\AegisWarp.Common.Installers.csproj" />
+    <ProjectReference Include="..\..\00-Shared\AegisWarp.EntityMapping.Contracts\AegisWarp.EntityMapping.Contracts.csproj" />
+    <ProjectReference Include="..\..\02-CryptoDnsNetShield\AegisWarp.Dns.Contracts\AegisWarp.Dns.Contracts.csproj" />
+    <ProjectReference Include="..\..\03-Configuration\AegisWarp.Configurations.Contracts\AegisWarp.Configurations.Contracts.csproj" />
+    <ProjectReference Include="..\AegisWarp.ProcessCommunication.Contracts\AegisWarp.ProcessCommunication.Contracts.csproj" />
+  </ItemGroup>
+</Project>

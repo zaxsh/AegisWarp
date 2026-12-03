@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>AegisWarp.NetworkFilter</AssemblyName>
+    <RootNamespace>AegisWarp.NetworkFilter</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\00-Shared\AegisWarp.Common.Core\AegisWarp.Common.Core.csproj" />
+    <ProjectReference Include="..\..\00-Shared\AegisWarp.Common.Installers\AegisWarp.Common.Installers.csproj" />
+    <ProjectReference Include="..\..\00-Shared\AegisWarp.Logging.Contracts\AegisWarp.Logging.Contracts.csproj" />
+    <ProjectReference Include="..\AegisWarp.Native\AegisWarp.Native.csproj" />
+    <ProjectReference Include="..\AegisWarp.OperatingSystems.Contracts\AegisWarp.OperatingSystems.Contracts.csproj" />
+  </ItemGroup>
+</Project>

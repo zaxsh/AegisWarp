@@ -1,0 +1,71 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <AssemblyName>AegisWarp</AssemblyName>
+    <RootNamespace>AegisWarp.Client</RootNamespace>
+    <ApplicationIcon>Assets\aegiswarp.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <UseWinUI>true</UseWinUI>
+    <EnableMsixTooling>true</EnableMsixTooling>
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>false</WindowsAppSDKSelfContained>
+    <WindowsAppSdkAutoInitialize>false</WindowsAppSdkAutoInitialize>
+    <WindowsAppSdkBootstrapInitialize>false</WindowsAppSdkBootstrapInitialize>
+    <WindowsAppSdkIncludeVersionInfo>true</WindowsAppSdkIncludeVersionInfo>
+    <SelfContained>true</SelfContained>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <OutputPath>$(MSBuildThisFileDirectory)..\..\..\App\</OutputPath>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
+    <DefaultLanguage>en-US</DefaultLanguage>
+    <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+  <ItemGroup>
+    <Content Include="Assets\aegiswarp.ico">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="Assets\aegiswarp-logo.png">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Autofac.Extensions.DependencyInjection" />
+    <PackageReference Include="H.NotifyIcon.WinUI" />
+    <PackageReference Include="Microsoft.Extensions.Hosting" />
+    <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" />
+    <PackageReference Include="Microsoft.WindowsAppSDK" />
+    <PackageReference Include="WinUIEx" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\00-Shared\AegisWarp.Common.Core\AegisWarp.Common.Core.csproj" />
+    <ProjectReference Include="..\..\00-Shared\AegisWarp.Common.Installers\AegisWarp.Common.Installers.csproj" />
+    <ProjectReference Include="..\..\00-Shared\AegisWarp.EntityMapping\AegisWarp.EntityMapping.csproj" />
+    <ProjectReference Include="..\..\00-Shared\AegisWarp.EntityMapping.Contracts\AegisWarp.EntityMapping.Contracts.csproj" />
+    <ProjectReference Include="..\..\00-Shared\AegisWarp.Logging\AegisWarp.Logging.csproj" />
+    <ProjectReference Include="..\..\00-Shared\AegisWarp.Logging.Contracts\AegisWarp.Logging.Contracts.csproj" />
+    <ProjectReference Include="..\..\00-Shared\AegisWarp.Serialization.Contracts\AegisWarp.Serialization.Contracts.csproj" />
+    <ProjectReference Include="..\..\00-Shared\AegisWarp.Serialization.Json\AegisWarp.Serialization.Json.csproj" />
+    <ProjectReference Include="..\..\01-OS\AegisWarp.Native\AegisWarp.Native.csproj" />
+    <ProjectReference Include="..\..\01-OS\AegisWarp.NetworkFilter\AegisWarp.NetworkFilter.csproj" />
+    <ProjectReference Include="..\..\01-OS\AegisWarp.OperatingSystems\AegisWarp.OperatingSystems.csproj" />
+    <ProjectReference Include="..\..\01-OS\AegisWarp.OperatingSystems.Contracts\AegisWarp.OperatingSystems.Contracts.csproj" />
+    <ProjectReference Include="..\..\03-Configuration\AegisWarp.Configurations\AegisWarp.Configurations.csproj" />
+    <ProjectReference Include="..\..\03-Configuration\AegisWarp.Configurations.Contracts\AegisWarp.Configurations.Contracts.csproj" />
+    <ProjectReference Include="..\..\04-ProcessCommunication\AegisWarp.ProcessCommunication.Client\AegisWarp.ProcessCommunication.Client.csproj" />
+    <ProjectReference Include="..\..\04-ProcessCommunication\AegisWarp.ProcessCommunication.Common\AegisWarp.ProcessCommunication.Common.csproj" />
+    <ProjectReference Include="..\..\04-ProcessCommunication\AegisWarp.ProcessCommunication.Contracts\AegisWarp.ProcessCommunication.Contracts.csproj" />
+    <ProjectReference Include="..\..\04-ProcessCommunication\AegisWarp.ProcessCommunication.EntityMapping\AegisWarp.ProcessCommunication.EntityMapping.csproj" />
+    <ProjectReference Include="..\..\06-ClientLogic\AegisWarp.Client.EventMessaging\AegisWarp.Client.EventMessaging.csproj" />
+    <ProjectReference Include="..\..\06-ClientLogic\AegisWarp.Client.Logic\AegisWarp.Client.Logic.csproj" />
+    <ProjectReference Include="..\..\06-ClientLogic\AegisWarp.Client.Logic.Contracts\AegisWarp.Client.Logic.Contracts.csproj" />
+    <ProjectReference Include="..\..\07-ClientUI\AegisWarp.Client.Core\AegisWarp.Client.Core.csproj" />
+    <ProjectReference Include="..\AegisWarp.Service\AegisWarp.Service.csproj" />
+  </ItemGroup>
+  <Target Name="RemoveExtraAppExes" AfterTargets="Build;Publish">
+    <Delete Files="$(OutDir)createdump.exe" Condition="Exists('$(OutDir)createdump.exe')" />
+  </Target>
+</Project>

@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>AegisWarp.Logging.Contracts</AssemblyName>
+    <RootNamespace>AegisWarp.Logging.Contracts</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\AegisWarp.Common.Core\AegisWarp.Common.Core.csproj" />
+  </ItemGroup>
+</Project>

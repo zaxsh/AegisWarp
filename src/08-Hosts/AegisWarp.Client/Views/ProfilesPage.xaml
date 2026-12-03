@@ -1,0 +1,74 @@
+<Page
+    x:Class="AegisWarp.Client.Views.ProfilesPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:cfg="using:AegisWarp.Configurations.Contracts">
+    <ScrollViewer HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" Padding="24">
+        <StackPanel Spacing="16">
+            <TextBlock Text="Profiles" FontSize="20" FontWeight="SemiBold" Foreground="{StaticResource AegisPrimaryTextBrush}" />
+
+            <Border
+                Background="{StaticResource AegisCardBrush}"
+                BorderBrush="{StaticResource AegisCardBorderBrush}"
+                BorderThickness="1"
+                CornerRadius="10"
+                Padding="8">
+                <ListView ItemsSource="{x:Bind ViewModel.Profiles}">
+                    <ListView.ItemTemplate>
+                        <DataTemplate x:DataType="cfg:ConnectionProfile">
+                            <Grid Padding="10,8" ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Spacing="2">
+                                    <TextBlock Text="{x:Bind Name}" FontWeight="SemiBold" FontSize="14" Foreground="{StaticResource AegisPrimaryTextBrush}" />
+                                    <TextBlock Text="{x:Bind Description}" FontSize="12" TextWrapping="Wrap" Foreground="{StaticResource AegisMutedTextBrush}" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                    <Button Content="Apply" Tag="{x:Bind}" Click="OnApplyProfileClick" Style="{StaticResource AccentButtonStyle}" />
+                                    <Button Content="Delete" Tag="{x:Bind}" Click="OnDeleteProfileClick" />
+                                </StackPanel>
+                            </Grid>
+                        </DataTemplate>
+                    </ListView.ItemTemplate>
+                </ListView>
+            </Border>
+
+            <Border
+                Background="{StaticResource AegisCardBrush}"
+                BorderBrush="{StaticResource AegisCardBorderBrush}"
+                BorderThickness="1"
+                CornerRadius="10"
+                Padding="16">
+                <StackPanel Spacing="10">
+                    <TextBlock Text="New Profile" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource AegisPrimaryTextBrush}" />
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="2*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBox
+                            Grid.Column="0"
+                            PlaceholderText="Name"
+                            Text="{x:Bind ViewModel.NewProfileName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                        <TextBox
+                            Grid.Column="1"
+                            PlaceholderText="Description (optional)"
+                            Text="{x:Bind ViewModel.NewProfileDescription, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                        <Button
+                            Grid.Column="2"
+                            Content="Save"
+                            Command="{x:Bind ViewModel.CreateCustomProfileCommand}"
+                            Style="{StaticResource AccentButtonStyle}" />
+                    </Grid>
+                    <TextBlock
+                        Text="{x:Bind ViewModel.StatusMessage, Mode=OneWay}"
+                        FontSize="12"
+                        Foreground="{StaticResource AegisEmeraldBrush}" />
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</Page>

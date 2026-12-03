@@ -1,0 +1,183 @@
+<Page
+    x:Class="AegisWarp.Client.Views.SettingsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:cfg="using:AegisWarp.Configurations.Contracts"
+    xmlns:os="using:AegisWarp.OperatingSystems.Contracts">
+    <ScrollViewer HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" Padding="24">
+        <StackPanel Spacing="16">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="Settings" FontSize="20" FontWeight="SemiBold" Foreground="{StaticResource AegisPrimaryTextBrush}" VerticalAlignment="Center" />
+                <Button
+                    Grid.Column="1"
+                    Content="Save &amp; Apply"
+                    Command="{x:Bind ViewModel.SaveSettingsCommand}"
+                    Style="{StaticResource AccentButtonStyle}" />
+            </Grid>
+
+            <ItemsRepeater ItemsSource="{x:Bind ViewModel.ActiveConflicts}">
+                <ItemsRepeater.ItemTemplate>
+                    <DataTemplate x:DataType="cfg:SettingsConflict">
+                        <InfoBar
+                            IsOpen="True"
+                            IsClosable="False"
+                            Severity="Warning"
+                            Title="{x:Bind Title}"
+                            Message="{x:Bind Description}"
+                            Margin="0,0,0,6" />
+                    </DataTemplate>
+                </ItemsRepeater.ItemTemplate>
+            </ItemsRepeater>
+
+            <!-- Connection -->
+            <StackPanel Spacing="6">
+                <TextBlock Text="Connection" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource AegisMutedTextBrush}" Margin="4,0,0,0" />
+                <Border Background="{StaticResource AegisCardBrush}" BorderBrush="{StaticResource AegisCardBorderBrush}" BorderThickness="1" CornerRadius="10" Padding="16,4">
+                    <StackPanel>
+                        <Grid Padding="0,10">
+                            <TextBlock Text="Operating Mode" VerticalAlignment="Center" Foreground="{StaticResource AegisPrimaryTextBrush}" />
+                            <ComboBox Width="220" HorizontalAlignment="Right" ItemsSource="{x:Bind ViewModel.OperatingModeOptions}" SelectedIndex="{x:Bind ViewModel.SelectedModeIndex, Mode=TwoWay}" />
+                        </Grid>
+                        <Border Height="1" Background="{StaticResource AegisDividerBrush}" />
+                        <Grid Padding="0,10">
+                            <TextBlock Text="Transport Protocol" VerticalAlignment="Center" Foreground="{StaticResource AegisPrimaryTextBrush}" />
+                            <ComboBox Width="220" HorizontalAlignment="Right" ItemsSource="{x:Bind ViewModel.ProtocolOptions}" SelectedIndex="{x:Bind ViewModel.SelectedProtocolIndex, Mode=TwoWay}" />
+                        </Grid>
+                        <Border Height="1" Background="{StaticResource AegisDividerBrush}" />
+                        <Grid Padding="0,10">
+                            <TextBlock Text="Custom Encrypted DNS" VerticalAlignment="Center" Foreground="{StaticResource AegisPrimaryTextBrush}" />
+                            <TextBox Width="220" HorizontalAlignment="Right" PlaceholderText="1.1.1.1, 9.9.9.9" Text="{x:Bind ViewModel.CustomDnsText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                        </Grid>
+                        <Border Height="1" Background="{StaticResource AegisDividerBrush}" />
+                        <Grid Padding="0,8">
+                            <TextBlock Text="DPI-Bypass (TLS/QUIC/HTTP)" VerticalAlignment="Center" Foreground="{StaticResource AegisPrimaryTextBrush}" />
+                            <ToggleSwitch HorizontalAlignment="Right" OnContent="" OffContent="" MinWidth="0" IsOn="{x:Bind ViewModel.EnableDpiBypass, Mode=TwoWay}" />
+                        </Grid>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+
+            <!-- Protection -->
+            <StackPanel Spacing="6">
+                <TextBlock Text="Protection" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource AegisMutedTextBrush}" Margin="4,0,0,0" />
+                <Border Background="{StaticResource AegisCardBrush}" BorderBrush="{StaticResource AegisCardBorderBrush}" BorderThickness="1" CornerRadius="10" Padding="16,4">
+                    <StackPanel>
+                        <Grid Padding="0,10">
+                            <TextBlock Text="NetShield Filtering" VerticalAlignment="Center" Foreground="{StaticResource AegisPrimaryTextBrush}" />
+                            <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+                                <ComboBox Width="180" ItemsSource="{x:Bind ViewModel.NetShieldOptions}" SelectedIndex="{x:Bind ViewModel.SelectedNetShieldIndex, Mode=TwoWay}" />
+                                <Button Content="Update" Command="{x:Bind ViewModel.RefreshBlocklistsCommand}" />
+                            </StackPanel>
+                        </Grid>
+                        <Border Height="1" Background="{StaticResource AegisDividerBrush}" />
+                        <Grid Padding="0,10">
+                            <TextBlock Text="YouTube Ad Filter (Local CA)" VerticalAlignment="Center" Foreground="{StaticResource AegisPrimaryTextBrush}" />
+                            <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Right">
+                                <TextBlock Text="{x:Bind ViewModel.YoutubeFilterStatusText, Mode=OneWay}" VerticalAlignment="Center" FontSize="12" Foreground="{StaticResource AegisMutedTextBrush}" />
+                                <Button Content="{x:Bind ViewModel.YoutubeFilterActionText, Mode=OneWay}" Command="{x:Bind ViewModel.ToggleYoutubeFilterCommand}" />
+                            </StackPanel>
+                        </Grid>
+                        <Border Height="1" Background="{StaticResource AegisDividerBrush}" />
+                        <Grid Padding="0,10">
+                            <TextBlock Text="WFP Kill Switch" VerticalAlignment="Center" Foreground="{StaticResource AegisPrimaryTextBrush}" />
+                            <ComboBox Width="220" HorizontalAlignment="Right" ItemsSource="{x:Bind ViewModel.KillSwitchOptions}" SelectedIndex="{x:Bind ViewModel.SelectedKillSwitchIndex, Mode=TwoWay}" />
+                        </Grid>
+                        <Border Height="1" Background="{StaticResource AegisDividerBrush}" />
+                        <Grid Padding="0,8">
+                            <TextBlock Text="Allow LAN / Local Devices" VerticalAlignment="Center" Foreground="{StaticResource AegisPrimaryTextBrush}" />
+                            <ToggleSwitch HorizontalAlignment="Right" OnContent="" OffContent="" MinWidth="0" IsOn="{x:Bind ViewModel.AllowLanAccess, Mode=TwoWay}" />
+                        </Grid>
+                        <Border Height="1" Background="{StaticResource AegisDividerBrush}" />
+                        <Grid Padding="0,8">
+                            <TextBlock Text="IPv6 Leak Protection" VerticalAlignment="Center" Foreground="{StaticResource AegisPrimaryTextBrush}" />
+                            <ToggleSwitch HorizontalAlignment="Right" OnContent="" OffContent="" MinWidth="0" IsOn="{x:Bind ViewModel.Ipv6LeakProtection, Mode=TwoWay}" />
+                        </Grid>
+                        <Border Height="1" Background="{StaticResource AegisDividerBrush}" />
+                        <Grid Padding="0,8">
+                            <TextBlock Text="Moderate NAT (Gaming)" VerticalAlignment="Center" Foreground="{StaticResource AegisPrimaryTextBrush}" />
+                            <ToggleSwitch HorizontalAlignment="Right" OnContent="" OffContent="" MinWidth="0" IsOn="{x:Bind ViewModel.ModerateNat, Mode=TwoWay}" />
+                        </Grid>
+                        <Border Height="1" Background="{StaticResource AegisDividerBrush}" />
+                        <Grid Padding="0,8">
+                            <TextBlock Text="Auto-Protect on Open Wi-Fi" VerticalAlignment="Center" Foreground="{StaticResource AegisPrimaryTextBrush}" />
+                            <ToggleSwitch HorizontalAlignment="Right" OnContent="" OffContent="" MinWidth="0" IsOn="{x:Bind ViewModel.AutoProtectUnsecuredWifi, Mode=TwoWay}" />
+                        </Grid>
+                        <Border Height="1" Background="{StaticResource AegisDividerBrush}" />
+                        <Grid Padding="0,8">
+                            <TextBlock Text="Strict Host Model" VerticalAlignment="Center" Foreground="{StaticResource AegisPrimaryTextBrush}" />
+                            <ToggleSwitch HorizontalAlignment="Right" OnContent="" OffContent="" MinWidth="0" IsOn="{x:Bind ViewModel.DisableWeakHostSetting, Mode=TwoWay}" />
+                        </Grid>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+
+            <!-- Split Tunnel -->
+            <StackPanel Spacing="6">
+                <Grid Margin="4,0,0,0">
+                    <TextBlock Text="Split Tunnel" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource AegisMutedTextBrush}" VerticalAlignment="Center" />
+                    <Button HorizontalAlignment="Right" Content="Scan Apps" Command="{x:Bind ViewModel.DiscoverAppsCommand}" Padding="10,4" FontSize="12" />
+                </Grid>
+                <Border Background="{StaticResource AegisCardBrush}" BorderBrush="{StaticResource AegisCardBorderBrush}" BorderThickness="1" CornerRadius="10" Padding="16,10">
+                    <StackPanel Spacing="10">
+                        <Grid>
+                            <TextBlock Text="Mode" VerticalAlignment="Center" Foreground="{StaticResource AegisPrimaryTextBrush}" />
+                            <ComboBox Width="220" HorizontalAlignment="Right" ItemsSource="{x:Bind ViewModel.SplitTunnelOptions}" SelectedIndex="{x:Bind ViewModel.SelectedSplitTunnelIndex, Mode=TwoWay}" />
+                        </Grid>
+                        <TextBox
+                            Header="Apps (one executable path per line)"
+                            AcceptsReturn="True"
+                            MinHeight="68"
+                            Text="{x:Bind ViewModel.SplitTunnelAppsText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                        <TextBox
+                            Header="IPs / CIDRs (comma-separated)"
+                            PlaceholderText="192.168.10.0/24"
+                            Text="{x:Bind ViewModel.SplitTunnelIpsText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                        <ListView ItemsSource="{x:Bind ViewModel.DiscoveredApps}" MaxHeight="160">
+                            <ListView.ItemTemplate>
+                                <DataTemplate x:DataType="os:DiscoveredApplication">
+                                    <Grid Padding="4" ColumnSpacing="10">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="160" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" Text="{x:Bind Name}" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                        <TextBlock Grid.Column="1" Text="{x:Bind ExecutablePath}" FontSize="12" Foreground="{StaticResource AegisMutedTextBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                        <Button Grid.Column="2" Content="+ Add" Tag="{x:Bind}" Click="OnAddDiscoveredAppClick" Padding="8,4" FontSize="12" />
+                                    </Grid>
+                                </DataTemplate>
+                            </ListView.ItemTemplate>
+                        </ListView>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+
+            <!-- System -->
+            <StackPanel Spacing="6">
+                <TextBlock Text="System" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource AegisMutedTextBrush}" Margin="4,0,0,0" />
+                <Border Background="{StaticResource AegisCardBrush}" BorderBrush="{StaticResource AegisCardBorderBrush}" BorderThickness="1" CornerRadius="10" Padding="16,4">
+                    <StackPanel>
+                        <Grid Padding="0,8">
+                            <TextBlock Text="Auto-connect on launch" VerticalAlignment="Center" Foreground="{StaticResource AegisPrimaryTextBrush}" />
+                            <ToggleSwitch HorizontalAlignment="Right" OnContent="" OffContent="" MinWidth="0" IsOn="{x:Bind ViewModel.AutoConnectOnLaunch, Mode=TwoWay}" />
+                        </Grid>
+                        <Border Height="1" Background="{StaticResource AegisDividerBrush}" />
+                        <Grid Padding="0,8">
+                            <TextBlock Text="Start with Windows" VerticalAlignment="Center" Foreground="{StaticResource AegisPrimaryTextBrush}" />
+                            <ToggleSwitch HorizontalAlignment="Right" OnContent="" OffContent="" MinWidth="0" IsOn="{x:Bind ViewModel.StartWithWindows, Mode=TwoWay}" />
+                        </Grid>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+
+            <TextBlock
+                Text="{x:Bind ViewModel.StatusMessage, Mode=OneWay}"
+                FontSize="12"
+                Foreground="{StaticResource AegisEmeraldBrush}" />
+        </StackPanel>
+    </ScrollViewer>
+</Page>

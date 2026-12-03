@@ -1,0 +1,283 @@
+<Page
+    x:Class="AegisWarp.Client.Views.DashboardPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ScrollViewer HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" Padding="24">
+        <StackPanel Spacing="16">
+            <!-- Hero Status Card -->
+            <Border
+                Background="{StaticResource AegisCardBrush}"
+                BorderBrush="{StaticResource AegisCardBorderBrush}"
+                BorderThickness="1"
+                CornerRadius="12"
+                Padding="22,20">
+                <Grid ColumnSpacing="18">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <Border
+                        x:Name="HeroLogoRing"
+                        Grid.Column="0"
+                        Width="52"
+                        Height="52"
+                        CornerRadius="26"
+                        Background="{StaticResource AegisCardAltBrush}"
+                        BorderBrush="{StaticResource AegisCardBorderBrush}"
+                        BorderThickness="1"
+                        VerticalAlignment="Center">
+                        <Image x:Name="HeroLogoImage" Width="28" Height="28" />
+                    </Border>
+
+                    <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                            <TextBlock
+                                x:Name="HeroStatusText"
+                                Text="{x:Bind ViewModel.StatusBadgeText, Mode=OneWay}"
+                                FontSize="22"
+                                FontWeight="SemiBold"
+                                Foreground="{StaticResource AegisPrimaryTextBrush}"
+                                VerticalAlignment="Center" />
+                            <TextBlock
+                                Text="{x:Bind ViewModel.SessionDurationText, Mode=OneWay}"
+                                FontSize="13"
+                                FontFamily="Consolas"
+                                Foreground="{StaticResource AegisMutedTextBrush}"
+                                VerticalAlignment="Center" />
+                        </StackPanel>
+
+                        <TextBlock
+                            Text="{x:Bind ViewModel.ServiceStatusSummary, Mode=OneWay}"
+                            FontSize="12"
+                            Foreground="{StaticResource AegisMutedTextBrush}" />
+                    </StackPanel>
+
+                    <Button
+                        Grid.Column="2"
+                        Content="{x:Bind ViewModel.PrimaryActionText, Mode=OneWay}"
+                        Command="{x:Bind ViewModel.ToggleProtectionCommand}"
+                        Style="{StaticResource AccentButtonStyle}"
+                        MinWidth="144"
+                        Height="40"
+                        CornerRadius="8"
+                        FontWeight="SemiBold"
+                        VerticalAlignment="Center" />
+                </Grid>
+            </Border>
+
+            <!-- Compact 3-Segment Mode Switcher -->
+            <StackPanel Spacing="6">
+                <Border
+                    Background="{StaticResource AegisSurfaceBrush}"
+                    BorderBrush="{StaticResource AegisCardBorderBrush}"
+                    BorderThickness="1"
+                    CornerRadius="10"
+                    Padding="4">
+                    <Grid ColumnSpacing="4">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+
+                        <Button
+                            x:Name="SmartModeBtn"
+                            Grid.Column="0"
+                            Content="Smart Hybrid"
+                            Command="{x:Bind ViewModel.SetSmartHybridCommand}"
+                            HorizontalAlignment="Stretch"
+                            Height="34"
+                            CornerRadius="7"
+                            BorderThickness="0"
+                            FontSize="13"
+                            FontWeight="SemiBold" />
+
+                        <Button
+                            x:Name="AccelModeBtn"
+                            Grid.Column="1"
+                            Content="Accelerator"
+                            Command="{x:Bind ViewModel.SetZeroVpnIpCommand}"
+                            HorizontalAlignment="Stretch"
+                            Height="34"
+                            CornerRadius="7"
+                            BorderThickness="0"
+                            FontSize="13"
+                            FontWeight="SemiBold" />
+
+                        <Button
+                            x:Name="FullModeBtn"
+                            Grid.Column="2"
+                            Content="Full Tunnel"
+                            Command="{x:Bind ViewModel.SetFullAnycastCommand}"
+                            HorizontalAlignment="Stretch"
+                            Height="34"
+                            CornerRadius="7"
+                            BorderThickness="0"
+                            FontSize="13"
+                            FontWeight="SemiBold" />
+                    </Grid>
+                </Border>
+                <TextBlock
+                    Text="{x:Bind ViewModel.ModeHint, Mode=OneWay}"
+                    FontSize="12"
+                    Foreground="{StaticResource AegisMutedTextBrush}"
+                    Margin="4,0,0,0" />
+            </StackPanel>
+
+            <!-- Connection Statistics Card (ping / speeds / session data + throughput graph) -->
+            <Border
+                Background="{StaticResource AegisCardBrush}"
+                BorderBrush="{StaticResource AegisCardBorderBrush}"
+                BorderThickness="1"
+                CornerRadius="12"
+                Padding="18,16">
+                <StackPanel Spacing="14">
+                    <Grid>
+                        <TextBlock
+                            Text="CONNECTION STATISTICS"
+                            FontSize="11"
+                            FontWeight="SemiBold"
+                            CharacterSpacing="120"
+                            Foreground="{StaticResource AegisMutedTextBrush}"
+                            VerticalAlignment="Center" />
+                        <TextBlock
+                            Text="{x:Bind ViewModel.PeakSpeedText, Mode=OneWay}"
+                            FontSize="11"
+                            Foreground="{StaticResource AegisMutedTextBrush}"
+                            HorizontalAlignment="Right"
+                            VerticalAlignment="Center" />
+                    </Grid>
+
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+
+                        <Border
+                            Grid.Column="0"
+                            Background="{StaticResource AegisSurfaceBrush}"
+                            CornerRadius="8"
+                            Padding="12,10">
+                            <StackPanel Spacing="2">
+                                <TextBlock Text="PING" FontSize="10" CharacterSpacing="90" Foreground="{StaticResource AegisMutedTextBrush}" />
+                                <TextBlock Text="{x:Bind ViewModel.PingText, Mode=OneWay}" FontSize="18" FontWeight="SemiBold" Foreground="{StaticResource AegisPrimaryTextBrush}" />
+                                <TextBlock Text="{x:Bind ViewModel.JitterText, Mode=OneWay}" FontSize="10" Foreground="{StaticResource AegisMutedTextBrush}" />
+                                <TextBlock Text="{x:Bind ViewModel.PacketLossText, Mode=OneWay}" FontSize="10" Foreground="{StaticResource AegisMutedTextBrush}" />
+                            </StackPanel>
+                        </Border>
+
+                        <Border
+                            Grid.Column="1"
+                            Background="{StaticResource AegisSurfaceBrush}"
+                            CornerRadius="8"
+                            Padding="12,10">
+                            <StackPanel Spacing="2">
+                                <TextBlock Text="DOWNLOAD" FontSize="10" CharacterSpacing="90" Foreground="{StaticResource AegisMutedTextBrush}" />
+                                <TextBlock Text="{x:Bind ViewModel.DownloadSpeedText, Mode=OneWay}" FontSize="18" FontWeight="SemiBold" Foreground="{StaticResource AegisEmeraldBrush}" />
+                                <TextBlock Text="{x:Bind ViewModel.TotalDownloadText, Mode=OneWay}" FontSize="10" Foreground="{StaticResource AegisMutedTextBrush}" />
+                            </StackPanel>
+                        </Border>
+
+                        <Border
+                            Grid.Column="2"
+                            Background="{StaticResource AegisSurfaceBrush}"
+                            CornerRadius="8"
+                            Padding="12,10">
+                            <StackPanel Spacing="2">
+                                <TextBlock Text="UPLOAD" FontSize="10" CharacterSpacing="90" Foreground="{StaticResource AegisMutedTextBrush}" />
+                                <TextBlock Text="{x:Bind ViewModel.UploadSpeedText, Mode=OneWay}" FontSize="18" FontWeight="SemiBold" Foreground="{StaticResource AegisSecondaryTextBrush}" />
+                                <TextBlock Text="{x:Bind ViewModel.TotalUploadText, Mode=OneWay}" FontSize="10" Foreground="{StaticResource AegisMutedTextBrush}" />
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+
+                    <Border Background="{StaticResource AegisSurfaceBrush}" CornerRadius="8" Padding="8">
+                        <Canvas x:Name="ThroughputCanvas" Height="110" SizeChanged="OnThroughputCanvasSizeChanged" />
+                    </Border>
+
+                    <Grid>
+                        <StackPanel Orientation="Horizontal" Spacing="16">
+                            <TextBlock Text="●  Download" FontSize="10" Foreground="{StaticResource AegisEmeraldBrush}" />
+                            <TextBlock Text="●  Upload" FontSize="10" Foreground="{StaticResource AegisMutedTextBrush}" />
+                        </StackPanel>
+                        <TextBlock
+                            Text="last 2 min"
+                            FontSize="10"
+                            Foreground="{StaticResource AegisMutedTextBrush}"
+                            HorizontalAlignment="Right" />
+                    </Grid>
+                </StackPanel>
+            </Border>
+
+            <!-- Compact 3-Column Metrics Row -->
+            <Grid ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+
+                <Border
+                    Grid.Column="0"
+                    Background="{StaticResource AegisCardBrush}"
+                    BorderBrush="{StaticResource AegisCardBorderBrush}"
+                    BorderThickness="1"
+                    CornerRadius="10"
+                    Padding="14">
+                    <StackPanel Spacing="3">
+                        <TextBlock Text="Protocol" FontSize="11" Foreground="{StaticResource AegisMutedTextBrush}" />
+                        <TextBlock Text="{x:Bind ViewModel.ActiveProtocolLabel, Mode=OneWay}" FontSize="15" FontWeight="SemiBold" Foreground="{StaticResource AegisPrimaryTextBrush}" />
+                        <TextBlock Text="{x:Bind ViewModel.EndpointSummary, Mode=OneWay}" FontSize="11" Foreground="{StaticResource AegisMutedTextBrush}" TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                </Border>
+
+                <Border
+                    Grid.Column="1"
+                    Background="{StaticResource AegisCardBrush}"
+                    BorderBrush="{StaticResource AegisCardBorderBrush}"
+                    BorderThickness="1"
+                    CornerRadius="10"
+                    Padding="14">
+                    <StackPanel Spacing="3">
+                        <TextBlock Text="NetShield" FontSize="11" Foreground="{StaticResource AegisMutedTextBrush}" />
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <TextBlock Text="{x:Bind ViewModel.NetShieldTotalBlocked, Mode=OneWay}" FontSize="15" FontWeight="SemiBold" Foreground="{StaticResource AegisPrimaryTextBrush}" />
+                            <TextBlock Text="blocked" FontSize="12" Foreground="{StaticResource AegisMutedTextBrush}" VerticalAlignment="Center" />
+                        </StackPanel>
+                        <TextBlock Text="{x:Bind ViewModel.NetShieldBreakdown, Mode=OneWay}" FontSize="11" Foreground="{StaticResource AegisMutedTextBrush}" TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                </Border>
+
+                <Border
+                    Grid.Column="2"
+                    Background="{StaticResource AegisCardBrush}"
+                    BorderBrush="{StaticResource AegisCardBorderBrush}"
+                    BorderThickness="1"
+                    CornerRadius="10"
+                    Padding="14">
+                    <StackPanel Spacing="3">
+                        <TextBlock Text="Network" FontSize="11" Foreground="{StaticResource AegisMutedTextBrush}" />
+                        <TextBlock Text="{x:Bind ViewModel.WifiSecuritySummary, Mode=OneWay}" FontSize="15" FontWeight="SemiBold" Foreground="{StaticResource AegisPrimaryTextBrush}" TextTrimming="CharacterEllipsis" />
+                        <HyperlinkButton
+                            Content="Install Kernel Service"
+                            Command="{x:Bind ViewModel.InstallKernelServiceCommand}"
+                            Visibility="{x:Bind ViewModel.CanUpgradeToKernelService, Mode=OneWay}"
+                            Padding="0"
+                            FontSize="11" />
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+            <TextBlock
+                Text="{x:Bind ViewModel.LastFeedbackMessage, Mode=OneWay}"
+                Visibility="{x:Bind ViewModel.HasFeedback, Mode=OneWay}"
+                FontSize="12"
+                Foreground="{StaticResource AegisMutedTextBrush}"
+                Margin="4,0,0,0" />
+        </StackPanel>
+    </ScrollViewer>
+</Page>

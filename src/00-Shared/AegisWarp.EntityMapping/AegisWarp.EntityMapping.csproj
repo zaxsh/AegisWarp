@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>AegisWarp.EntityMapping</AssemblyName>
+    <RootNamespace>AegisWarp.EntityMapping</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\AegisWarp.Common.Installers\AegisWarp.Common.Installers.csproj" />
+    <ProjectReference Include="..\AegisWarp.EntityMapping.Contracts\AegisWarp.EntityMapping.Contracts.csproj" />
+  </ItemGroup>
+</Project>

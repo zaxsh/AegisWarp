@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>AegisWarp.EntityMapping.Contracts</AssemblyName>
+    <RootNamespace>AegisWarp.EntityMapping.Contracts</RootNamespace>
+  </PropertyGroup>
+</Project>

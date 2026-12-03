@@ -1,0 +1,47 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <UseAppHost>false</UseAppHost>
+    <AssemblyName>AegisWarp.Service</AssemblyName>
+    <RootNamespace>AegisWarp.Service</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="AegisWarp.Service.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Autofac.Extensions.DependencyInjection" />
+    <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" />
+    <PackageReference Include="Stateless" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\00-Shared\AegisWarp.Common.Core\AegisWarp.Common.Core.csproj" />
+    <ProjectReference Include="..\..\00-Shared\AegisWarp.Common.Installers\AegisWarp.Common.Installers.csproj" />
+    <ProjectReference Include="..\..\00-Shared\AegisWarp.EntityMapping\AegisWarp.EntityMapping.csproj" />
+    <ProjectReference Include="..\..\00-Shared\AegisWarp.EntityMapping.Contracts\AegisWarp.EntityMapping.Contracts.csproj" />
+    <ProjectReference Include="..\..\00-Shared\AegisWarp.Logging\AegisWarp.Logging.csproj" />
+    <ProjectReference Include="..\..\00-Shared\AegisWarp.Logging.Contracts\AegisWarp.Logging.Contracts.csproj" />
+    <ProjectReference Include="..\..\00-Shared\AegisWarp.Serialization.Contracts\AegisWarp.Serialization.Contracts.csproj" />
+    <ProjectReference Include="..\..\00-Shared\AegisWarp.Serialization.Json\AegisWarp.Serialization.Json.csproj" />
+    <ProjectReference Include="..\..\01-OS\AegisWarp.Native\AegisWarp.Native.csproj" />
+    <ProjectReference Include="..\..\01-OS\AegisWarp.NetworkFilter\AegisWarp.NetworkFilter.csproj" />
+    <ProjectReference Include="..\..\01-OS\AegisWarp.OperatingSystems\AegisWarp.OperatingSystems.csproj" />
+    <ProjectReference Include="..\..\01-OS\AegisWarp.OperatingSystems.Contracts\AegisWarp.OperatingSystems.Contracts.csproj" />
+    <ProjectReference Include="..\..\02-CryptoDnsNetShield\AegisWarp.Crypto\AegisWarp.Crypto.csproj" />
+    <ProjectReference Include="..\..\02-CryptoDnsNetShield\AegisWarp.Crypto.Contracts\AegisWarp.Crypto.Contracts.csproj" />
+    <ProjectReference Include="..\..\02-CryptoDnsNetShield\AegisWarp.Dns\AegisWarp.Dns.csproj" />
+    <ProjectReference Include="..\..\02-CryptoDnsNetShield\AegisWarp.Dns.Contracts\AegisWarp.Dns.Contracts.csproj" />
+    <ProjectReference Include="..\..\03-Configuration\AegisWarp.Configurations\AegisWarp.Configurations.csproj" />
+    <ProjectReference Include="..\..\03-Configuration\AegisWarp.Configurations.Contracts\AegisWarp.Configurations.Contracts.csproj" />
+    <ProjectReference Include="..\..\04-ProcessCommunication\AegisWarp.ProcessCommunication.Common\AegisWarp.ProcessCommunication.Common.csproj" />
+    <ProjectReference Include="..\..\04-ProcessCommunication\AegisWarp.ProcessCommunication.Contracts\AegisWarp.ProcessCommunication.Contracts.csproj" />
+    <ProjectReference Include="..\..\04-ProcessCommunication\AegisWarp.ProcessCommunication.EntityMapping\AegisWarp.ProcessCommunication.EntityMapping.csproj" />
+    <ProjectReference Include="..\..\04-ProcessCommunication\AegisWarp.ProcessCommunication.Service\AegisWarp.ProcessCommunication.Service.csproj" />
+    <ProjectReference Include="..\..\05-Engines\AegisWarp.Engines.Contracts\AegisWarp.Engines.Contracts.csproj" />
+    <ProjectReference Include="..\..\05-Engines\AegisWarp.Engines.DpiBypass\AegisWarp.Engines.DpiBypass.csproj" />
+    <ProjectReference Include="..\..\05-Engines\AegisWarp.Engines.SmartRouter\AegisWarp.Engines.SmartRouter.csproj" />
+    <ProjectReference Include="..\..\05-Engines\AegisWarp.Engines.Tunnel\AegisWarp.Engines.Tunnel.csproj" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,301 @@
+using System.Net;
+using System.Net.Sockets;
+using AegisWarp.Common.Core;
+using AegisWarp.Logging.Contracts;
+using AegisWarp.OperatingSystems.Contracts;
+
+namespace AegisWarp.NetworkFilter;
+
+public sealed class WfpFirewallEngine(
+    IWfpNativeClient nativeClient,
+    IBfeHealthChecker bfeHealthChecker,
+    IAegisLogger logger) : IWfpFirewallEngine, IDisposable
+{
+    private readonly SemaphoreSlim _gate = new(1, 1);
+    private nint _dynamicSessionHandle;
+    private bool _disposed;
+
+    public async Task ApplyKillSwitchAsync(
+        KillSwitchMode mode,
+        bool allowLan,
+        bool blockOutsideDns,
+        bool blockIpv6Leaks,
+        IReadOnlyList<string> permitEndpoints,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(permitEndpoints);
+        ct.ThrowIfCancellationRequested();
+
+        if (mode == KillSwitchMode.Off)
+        {
+            await RemoveDynamicFiltersAsync(ct);
+            await RemovePermanentFiltersAsync(ct);
+            return;
+        }
+
+        if (!await bfeHealthChecker.IsBaseFilteringEngineRunningAsync(ct))
+        {
+            throw new InvalidOperationException("Base Filtering Engine (BFE) is not running; refusing to apply WFP rules.");
+        }
+
+        await _gate.WaitAsync(ct);
+        try
+        {
+            bool isPermanent = mode == KillSwitchMode.Permanent;
+            Guid providerId = isPermanent ? WfpProviderIdentifiers.PermanentProviderId : WfpProviderIdentifiers.DynamicProviderId;
+            Guid sublayerId = isPermanent ? WfpProviderIdentifiers.PermanentSublayerId : WfpProviderIdentifiers.DynamicSublayerId;
+            ushort sublayerWeight = isPermanent ? WfpProviderIdentifiers.PermanentSublayerWeight : WfpProviderIdentifiers.DynamicSublayerWeight;
+            string label = isPermanent ? "AegisWarp Permanent Kill Switch" : "AegisWarp Dynamic Kill Switch";
+
+            nint session = EnsureSession(isPermanent);
+            bool inTx = false;
+            try
+            {
+                ThrowIfFailed(nativeClient.BeginTransaction(session), "BeginTransaction");
+                inTx = true;
+
+                ThrowIfFailed(nativeClient.CreateProvider(session, providerId, label, label, isPermanent), "CreateProvider");
+                ThrowIfFailed(nativeClient.CreateSublayer(session, providerId, sublayerId, label, sublayerWeight, isPermanent), "CreateSublayer");
+                ThrowIfFailed(nativeClient.DestroySublayerFilters(session, providerId, sublayerId), "DestroySublayerFilters");
+
+                // 1. Permit loopback & DHCP unconditionally
+                ThrowIfFailed(nativeClient.PermitLoopback(session, providerId, sublayerId, WfpLayer.AppAuthConnectV4, 15, isPermanent, out _), "PermitLoopbackV4");
+                ThrowIfFailed(nativeClient.PermitLoopback(session, providerId, sublayerId, WfpLayer.AppAuthConnectV6, 15, isPermanent, out _), "PermitLoopbackV6");
+                ThrowIfFailed(nativeClient.PermitDhcp(session, providerId, sublayerId, WfpLayer.AppAuthConnectV4, 15, isPermanent, out _), "PermitDhcpV4");
+                ThrowIfFailed(nativeClient.PermitDhcp(session, providerId, sublayerId, WfpLayer.AppAuthConnectV6, 15, isPermanent, out _), "PermitDhcpV6");
+
+                // 2. Permit LAN RFC1918 + link-local + multicast if AllowLAN enabled
+                if (allowLan)
+                {
+                    AddLanPermitRules(session, providerId, sublayerId, isPermanent);
+                }
+
+                // 3. Permit tunnel endpoints (Anycast relays / custom endpoints)
+                foreach (string endpoint in permitEndpoints)
+                {
+                    AddEndpointPermitRule(session, providerId, sublayerId, endpoint, isPermanent);
+                }
+
+                // 4. DNS leak protection: block port 53 outside loopback/tunnel
+                if (blockOutsideDns)
+                {
+                    AddBlockOutsideDnsRules(session, providerId, sublayerId, isPermanent);
+                }
+
+                // 5. IPv6 leak block or general catch-all block
+                if (blockIpv6Leaks)
+                {
+                    ThrowIfFailed(nativeClient.BlockLayer(session, providerId, sublayerId, WfpLayer.AppAuthConnectV6, 2, isPermanent, out _), "BlockIpv6Outbound");
+                    ThrowIfFailed(nativeClient.BlockLayer(session, providerId, sublayerId, WfpLayer.AppAuthRecvAcceptV6, 2, isPermanent, out _), "BlockIpv6Inbound");
+                }
+
+                ThrowIfFailed(nativeClient.BlockLayer(session, providerId, sublayerId, WfpLayer.AppAuthConnectV4, 1, isPermanent, out _), "BlockIpv4CatchAll");
+                if (!blockIpv6Leaks)
+                {
+                    ThrowIfFailed(nativeClient.BlockLayer(session, providerId, sublayerId, WfpLayer.AppAuthConnectV6, 1, isPermanent, out _), "BlockIpv6CatchAll");
+                }
+
+                ThrowIfFailed(nativeClient.CommitTransaction(session), "CommitTransaction");
+                inTx = false;
+
+                logger.Info("WFP", $"Applied {mode} WFP kill switch (AllowLan={allowLan}, BlockOutsideDns={blockOutsideDns}, BlockIpv6={blockIpv6Leaks}, Endpoints={permitEndpoints.Count}).");
+            }
+            catch
+            {
+                if (inTx)
+                {
+                    nativeClient.AbortTransaction(session);
+                }
+                if (isPermanent)
+                {
+                    nativeClient.DestroySession(session);
+                }
+                throw;
+            }
+
+            if (isPermanent)
+            {
+                nativeClient.DestroySession(session);
+            }
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    public async Task RemoveDynamicFiltersAsync(CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        await _gate.WaitAsync(ct);
+        try
+        {
+            if (_dynamicSessionHandle != nint.Zero)
+            {
+                nativeClient.DestroyProvider(_dynamicSessionHandle, WfpProviderIdentifiers.DynamicProviderId, WfpProviderIdentifiers.DynamicSublayerId);
+                nativeClient.DestroySession(_dynamicSessionHandle);
+                _dynamicSessionHandle = nint.Zero;
+            }
+            logger.Info("WFP", "Removed dynamic WFP kill switch filters.");
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    public async Task RemovePermanentFiltersAsync(CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        await _gate.WaitAsync(ct);
+        try
+        {
+            uint openStatus = nativeClient.CreateSession(dynamicSession: false, out nint session);
+            if (openStatus != 0 || session == nint.Zero)
+            {
+                return;
+            }
+
+            try
+            {
+                nativeClient.BeginTransaction(session);
+                nativeClient.DestroyProvider(session, WfpProviderIdentifiers.PermanentProviderId, WfpProviderIdentifiers.PermanentSublayerId);
+                nativeClient.CommitTransaction(session);
+            }
+            finally
+            {
+                nativeClient.DestroySession(session);
+            }
+            logger.Info("WFP", "Removed permanent WFP kill switch filters.");
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+        _disposed = true;
+        if (_dynamicSessionHandle != nint.Zero)
+        {
+            nativeClient.DestroySession(_dynamicSessionHandle);
+            _dynamicSessionHandle = nint.Zero;
+        }
+        _gate.Dispose();
+    }
+
+    private nint EnsureSession(bool isPermanent)
+    {
+        if (!isPermanent && _dynamicSessionHandle != nint.Zero)
+        {
+            return _dynamicSessionHandle;
+        }
+
+        ThrowIfFailed(nativeClient.CreateSession(!isPermanent, out nint session), "CreateSession");
+        if (!isPermanent)
+        {
+            _dynamicSessionHandle = session;
+        }
+        return session;
+    }
+
+    private void AddBlockOutsideDnsRules(nint session, Guid providerId, Guid sublayerId, bool isPermanent)
+    {
+        ThrowIfFailed(nativeClient.AddIpv4CidrRule(session, providerId, sublayerId, WfpLayer.AppAuthConnectV4, 0, 0, 53, -1, WfpAction.Block, 8, isPermanent, out _), "BlockOutsideDnsV4");
+        Span<byte> zeroV6 = stackalloc byte[16];
+        ThrowIfFailed(nativeClient.AddIpv6CidrRule(session, providerId, sublayerId, WfpLayer.AppAuthConnectV6, zeroV6, 0, 53, -1, WfpAction.Block, 8, isPermanent, out _), "BlockOutsideDnsV6");
+    }
+
+    private void AddLanPermitRules(nint session, Guid providerId, Guid sublayerId, bool isPermanent)
+    {
+        // RFC1918 + APIPA + Multicast/Broadcast
+        (uint addr, uint mask)[] v4Lan =
+        [
+            (0x0A000000U, 0xFF000000U), // 10.0.0.0/8
+            (0xAC100000U, 0xFFF00000U), // 172.16.0.0/12
+            (0xC0A80000U, 0xFFFF0000U), // 192.168.0.0/16
+            (0xA9FE0000U, 0xFFFF0000U), // 169.254.0.0/16
+            (0xE0000000U, 0xF0000000U), // 224.0.0.0/4
+            (0xFFFFFFFFU, 0xFFFFFFFFU), // 255.255.255.255/32
+        ];
+
+        foreach ((uint addr, uint mask) in v4Lan)
+        {
+            ThrowIfFailed(nativeClient.AddIpv4CidrRule(session, providerId, sublayerId, WfpLayer.AppAuthConnectV4, addr, mask, 0, -1, WfpAction.Permit, 14, isPermanent, out _), "PermitLanV4");
+        }
+
+        // Link-local fe80::/10 and ULA fc00::/7
+        Span<byte> linkLocal = stackalloc byte[16];
+        linkLocal[0] = 0xFE;
+        linkLocal[1] = 0x80;
+        ThrowIfFailed(nativeClient.AddIpv6CidrRule(session, providerId, sublayerId, WfpLayer.AppAuthConnectV6, linkLocal, 10, 0, -1, WfpAction.Permit, 14, isPermanent, out _), "PermitLanV6LinkLocal");
+
+        Span<byte> ula = stackalloc byte[16];
+        ula[0] = 0xFC;
+        ThrowIfFailed(nativeClient.AddIpv6CidrRule(session, providerId, sublayerId, WfpLayer.AppAuthConnectV6, ula, 7, 0, -1, WfpAction.Permit, 14, isPermanent, out _), "PermitLanV6Ula");
+    }
+
+    private void AddEndpointPermitRule(nint session, Guid providerId, Guid sublayerId, string endpoint, bool isPermanent)
+    {
+        if (string.IsNullOrWhiteSpace(endpoint))
+        {
+            return;
+        }
+
+        if (!TryParseIpv4Cidr(endpoint, out uint addr, out uint mask))
+        {
+            if (IPAddress.TryParse(endpoint.Trim(), out IPAddress? ip) && ip.AddressFamily == AddressFamily.InterNetworkV6)
+            {
+                Span<byte> bytes = stackalloc byte[16];
+                ip.TryWriteBytes(bytes, out _);
+                ThrowIfFailed(nativeClient.AddIpv6CidrRule(session, providerId, sublayerId, WfpLayer.AppAuthConnectV6, bytes, 128, 0, -1, WfpAction.Permit, 13, isPermanent, out _), "PermitEndpointV6");
+            }
+            return;
+        }
+
+        ThrowIfFailed(nativeClient.AddIpv4CidrRule(session, providerId, sublayerId, WfpLayer.AppAuthConnectV4, addr, mask, 0, -1, WfpAction.Permit, 13, isPermanent, out _), "PermitEndpointV4");
+    }
+
+    internal static bool TryParseIpv4Cidr(string value, out uint addressHostOrder, out uint maskHostOrder)
+    {
+        addressHostOrder = 0;
+        maskHostOrder = 0xFFFFFFFFU;
+        string trimmed = value.Trim();
+        int slash = trimmed.IndexOf('/');
+        string ipPart = slash >= 0 ? trimmed[..slash] : trimmed;
+
+        if (!IPAddress.TryParse(ipPart, out IPAddress? ip) || ip.AddressFamily != AddressFamily.InterNetwork)
+        {
+            return false;
+        }
+
+        byte[] octets = ip.GetAddressBytes();
+        addressHostOrder = ((uint)octets[0] << 24) | ((uint)octets[1] << 16) | ((uint)octets[2] << 8) | octets[3];
+
+        if (slash >= 0)
+        {
+            if (!int.TryParse(trimmed[(slash + 1)..], out int prefix) || prefix < 0 || prefix > 32)
+            {
+                return false;
+            }
+
+            maskHostOrder = prefix == 0 ? 0U : 0xFFFFFFFFU << (32 - prefix);
+            addressHostOrder &= maskHostOrder;
+        }
+
+        return true;
+    }
+
+    private static void ThrowIfFailed(uint status, string operation)
+    {
+        if (status != 0)
+        {
+            throw new InvalidOperationException($"WFP operation '{operation}' failed with Win32 status 0x{status:X8}.");
+        }
+    }
+}

@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsTestProject>true</IsTestProject>
+    <IsPackable>false</IsPackable>
+    <AssemblyName>AegisWarp.Engines.Tests</AssemblyName>
+    <RootNamespace>AegisWarp.Engines.Tests</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="coverlet.collector">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+    <PackageReference Include="Microsoft.Data.Sqlite" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\00-Shared\AegisWarp.Common.Core\AegisWarp.Common.Core.csproj" />
+    <ProjectReference Include="..\..\src\00-Shared\AegisWarp.Logging\AegisWarp.Logging.csproj" />
+    <ProjectReference Include="..\..\src\00-Shared\AegisWarp.Logging.Contracts\AegisWarp.Logging.Contracts.csproj" />
+    <ProjectReference Include="..\..\src\00-Shared\AegisWarp.Serialization.Contracts\AegisWarp.Serialization.Contracts.csproj" />
+    <ProjectReference Include="..\..\src\00-Shared\AegisWarp.Serialization.Json\AegisWarp.Serialization.Json.csproj" />
+    <ProjectReference Include="..\..\src\02-CryptoDnsNetShield\AegisWarp.Crypto\AegisWarp.Crypto.csproj" />
+    <ProjectReference Include="..\..\src\02-CryptoDnsNetShield\AegisWarp.Crypto.Contracts\AegisWarp.Crypto.Contracts.csproj" />
+    <ProjectReference Include="..\..\src\02-CryptoDnsNetShield\AegisWarp.Dns\AegisWarp.Dns.csproj" />
+    <ProjectReference Include="..\..\src\02-CryptoDnsNetShield\AegisWarp.Dns.Contracts\AegisWarp.Dns.Contracts.csproj" />
+    <ProjectReference Include="..\..\src\03-Configuration\AegisWarp.Configurations\AegisWarp.Configurations.csproj" />
+    <ProjectReference Include="..\..\src\03-Configuration\AegisWarp.Configurations.Contracts\AegisWarp.Configurations.Contracts.csproj" />
+    <ProjectReference Include="..\..\src\05-Engines\AegisWarp.Engines.Contracts\AegisWarp.Engines.Contracts.csproj" />
+    <ProjectReference Include="..\..\src\05-Engines\AegisWarp.Engines.DpiBypass\AegisWarp.Engines.DpiBypass.csproj" />
+    <ProjectReference Include="..\..\src\05-Engines\AegisWarp.Engines.SmartRouter\AegisWarp.Engines.SmartRouter.csproj" />
+    <ProjectReference Include="..\..\src\05-Engines\AegisWarp.Engines.Tunnel\AegisWarp.Engines.Tunnel.csproj" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>AegisWarp.Native</AssemblyName>
+    <RootNamespace>AegisWarp.Native</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\00-Shared\AegisWarp.Common.Core\AegisWarp.Common.Core.csproj" />
+    <ProjectReference Include="..\..\00-Shared\AegisWarp.Logging.Contracts\AegisWarp.Logging.Contracts.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Content Include="$(MSBuildThisFileDirectory)..\..\..\out\native\x64\Resources\AegisWarp.IPFilter.dll" Condition="Exists('$(MSBuildThisFileDirectory)..\..\..\out\native\x64\Resources\AegisWarp.IPFilter.dll')">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <Link>Resources\%(Filename)%(Extension)</Link>
+    </Content>
+    <Content Include="$(MSBuildThisFileDirectory)..\..\..\out\native\x64\Resources\AegisWarp.NetworkUtil.dll" Condition="Exists('$(MSBuildThisFileDirectory)..\..\..\out\native\x64\Resources\AegisWarp.NetworkUtil.dll')">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <Link>Resources\%(Filename)%(Extension)</Link>
+    </Content>
+    <Content Include="$(MSBuildThisFileDirectory)..\..\..\out\native\x64\aegis_dpi_engine.dll" Condition="Exists('$(MSBuildThisFileDirectory)..\..\..\out\native\x64\aegis_dpi_engine.dll')">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <Link>%(Filename)%(Extension)</Link>
+    </Content>
+  </ItemGroup>
+</Project>

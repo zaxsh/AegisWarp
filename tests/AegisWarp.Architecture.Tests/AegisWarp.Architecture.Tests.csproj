@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsTestProject>true</IsTestProject>
+    <IsPackable>false</IsPackable>
+    <AssemblyName>AegisWarp.Architecture.Tests</AssemblyName>
+    <RootNamespace>AegisWarp.Architecture.Tests</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="coverlet.collector">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\00-Shared\AegisWarp.Common.Core\AegisWarp.Common.Core.csproj" />
+    <ProjectReference Include="..\..\src\00-Shared\AegisWarp.Common.Installers\AegisWarp.Common.Installers.csproj" />
+    <ProjectReference Include="..\..\src\00-Shared\AegisWarp.EntityMapping\AegisWarp.EntityMapping.csproj" />
+    <ProjectReference Include="..\..\src\00-Shared\AegisWarp.EntityMapping.Contracts\AegisWarp.EntityMapping.Contracts.csproj" />
+    <ProjectReference Include="..\..\src\00-Shared\AegisWarp.Logging\AegisWarp.Logging.csproj" />
+    <ProjectReference Include="..\..\src\00-Shared\AegisWarp.Logging.Contracts\AegisWarp.Logging.Contracts.csproj" />
+    <ProjectReference Include="..\..\src\03-Configuration\AegisWarp.Configurations\AegisWarp.Configurations.csproj" />
+    <ProjectReference Include="..\..\src\03-Configuration\AegisWarp.Configurations.Contracts\AegisWarp.Configurations.Contracts.csproj" />
+    <ProjectReference Include="..\..\src\04-ProcessCommunication\AegisWarp.ProcessCommunication.Contracts\AegisWarp.ProcessCommunication.Contracts.csproj" />
+    <ProjectReference Include="..\..\src\04-ProcessCommunication\AegisWarp.ProcessCommunication.EntityMapping\AegisWarp.ProcessCommunication.EntityMapping.csproj" />
+    <ProjectReference Include="..\..\src\06-ClientLogic\AegisWarp.Client.EventMessaging\AegisWarp.Client.EventMessaging.csproj" />
+  </ItemGroup>
+</Project>

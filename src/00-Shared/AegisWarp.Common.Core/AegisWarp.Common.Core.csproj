@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>AegisWarp.Common.Core</AssemblyName>
+    <RootNamespace>AegisWarp.Common.Core</RootNamespace>
+  </PropertyGroup>
+</Project>

@@ -1,0 +1,27 @@
+<Application
+    x:Class="AegisWarp.Client.App"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    RequestedTheme="Dark">
+    <Application.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
+            </ResourceDictionary.MergedDictionaries>
+
+            <SolidColorBrush x:Key="AegisBgBrush" Color="#111317" />
+            <SolidColorBrush x:Key="AegisSurfaceBrush" Color="#16191F" />
+            <SolidColorBrush x:Key="AegisCardBrush" Color="#1B1F27" />
+            <SolidColorBrush x:Key="AegisCardAltBrush" Color="#222731" />
+            <SolidColorBrush x:Key="AegisCardBorderBrush" Color="#2A303C" />
+            <SolidColorBrush x:Key="AegisDividerBrush" Color="#232833" />
+            <SolidColorBrush x:Key="AegisEmeraldBrush" Color="#10B981" />
+            <SolidColorBrush x:Key="AegisEmeraldSoftBrush" Color="#1810B981" />
+            <SolidColorBrush x:Key="AegisAmberBrush" Color="#E5A00D" />
+            <SolidColorBrush x:Key="AegisRedBrush" Color="#E5484D" />
+            <SolidColorBrush x:Key="AegisMutedTextBrush" Color="#8B94A5" />
+            <SolidColorBrush x:Key="AegisSecondaryTextBrush" Color="#CBD5E1" />
+            <SolidColorBrush x:Key="AegisPrimaryTextBrush" Color="#F1F5F9" />
+        </ResourceDictionary>
+    </Application.Resources>
+</Application>

@@ -1,0 +1,300 @@
+# AegisWarp Architecture Decision Record (`docs/ARCHITECTURE.md`)
+
+> **Status:** Accepted (Phase 0 Baseline)  
+> **Scope:** Clean-room, 100% free, accountless, zero-telemetry Windows network acceleration, anti-censorship, and local-first privacy suite (`AegisWarp.*`).  
+> **Reference Boundary:** Informed strictly as a systems-design reference by the static architectural dossier in `C:\Users\fih\Desktop\Proton-VPN-RE\`. Zero proprietary binaries, drivers, certificates, keys, trademarks, or `ProtonVPN.*` namespaces are reused or contacted.
+
+---
+
+## ADR-000 — Reference Dossier Adoption vs. Discard/Replacement Matrix
+
+| Subsystem / Pattern | Decision | Rationale & Clean-Room Implementation in AegisWarp |
+|---|---|---|
+| **Multi-Process Privilege Separation** | **Adopted** | Unprivileged `Medium` integrity UI (`AegisWarp.Client`) communicates over an authenticated Named Pipe with `LocalSystem` controller (`AegisWarp.Service`), while data-plane sockets/native memory run inside an isolated restricted-SID `LocalSystem` worker (`AegisWarp.TunnelWorker`). |
+| **9-Layer Zero-Cycle Solution DAG + Quartet Pattern** | **Adopted** | Strict topological layering (`00-Shared` through `08-Hosts` + `09-Native`) with `.Contracts` / Implementation / `.EntityMapping` / Autofac `*.Installers` separation and automated CI cycle detection (`cycle_count = 0`). |
+| **Code-First gRPC over Windows Named Pipes + Peer-PID Auth** | **Adopted** | `protobuf-net.Grpc` over HTTP/2 over ephemeral Named Pipes published in `HKLM\SOFTWARE\AegisWarp\gRPC\PipeName`, `PipeSecurity` (`S-1-5-11` ReadWrite + `LocalSystem` FullControl), and `NamedPipeAuthorizationMiddleware` checking `GetNamedPipeClientProcessId`, image path directory parity, and version parity (`401 Unauthorized` + version headers on mismatch). |
+| **`Stateless` FSM + Side Effects Pipeline + `RetryId`** | **Adopted** | `Stateless` FSM drives deterministic connection/failover lifecycles, firing `ProtectionStateSideEffects` (WFP Kill Switch, Split Tunneling, IPv6 protection, NRPT) and enforcing idempotency via `IRetryableEntity`. |
+| **Hardened Native DLL Loading & Export Cross-Verification** | **Adopted** | `SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_DEFAULT_DIRS)` + `NativeLibrary.SetDllImportResolver` probing base, `Resources\`, and `x64\`, paired with automated CI PE export verification (`0` missing symbols). |
+| **3-Tier WFP Kill Switch + NRPT + Crash Recovery** | **Adopted** | Dynamic (`1001`) and Permanent (`1000`) WFP sessions (`fwpuclnt.dll`) with BFE health pre-check, RFC1918 LAN allow rules, `NetworkInterfacePolicyLease` RAII Weak Host restoration, `ServerRoutes.json` journal, NRPT (`DnsPolicyConfig`), `AegisWarp.NrptWatchdog.exe` (`--pid` & boot `--force`), and standalone `AegisWarp.RestoreInternet.exe`. |
+| **WinUI 3 + Autofac `*.Installers` + `WeakReferenceMessenger`** | **Adopted** | Unpackaged WinUI 3 shell, single-instance Win32 mutex/event activation, `EventMessageReceiverActivationModule` auto-subscription, `H.NotifyIcon.WinUI` tray, `SettingsConflictResolver`, `wlanapi.dll` unsecured Wi-Fi monitor, and installed app/browser auto-discovery. |
+| **Account, Auth, Subscriptions & Telemetry** | **Discarded** | Zero SRP-6a (`proton_srp_cffi`), FIDO2/WebAuthn login, accounts, subscription/plan OID checks, upsell carousels, announcements, server-side `RestrictionList`, obfuscated `GuestHoleServers.json`, Sentry crash uploads, `StatisticalEvents`, Proton REST/SPKI pinning/`protonpro.xyz`, `LocalAgent.dll`, and legacy OpenVPN/TAP/`TlsVerify`. |
+| **All-or-Nothing Commercial VPN Routing** | **Replaced** | Replaced by **Hybrid 3-Engine Architecture** (Engine A residential-IP DPI-bypass + Engine B accountless Anycast/Stealth tunnel + Engine C self-healing smart traffic orchestrator) to eliminate "Please disable your VPN" warnings while keeping zero unreachable sites. |
+| **Commercial Fleet / Server Discovery** | **Replaced** | Replaced by **Accountless Cloudflare WARP Anonymous Anycast Registration** + **Smart Anycast Endpoint Prober** + **Obfuscated UDP (AmneziaWG)** + **MASQUE (HTTP/3)** + **Stealth uTLS TCP/443** + optional BYO `ITunnelTransport`. |
+| **Server-Side NetShield** | **Replaced** | Replaced by **100% Local NetShield** embedded inside the local encrypted DNS proxy (`< 1 ms` Radix/Suffix Trie over hash-verified HaGeZi/OISD/URLHaus/AdGuard DNS lists). |
+| **Unsigned Custom Kernel Callout Blocker** | **Replaced** | Replaced by `ISplitTunnelBackend` using **stock-Windows WHQL-signed drivers** (`wintun.sys`, `wireguard.sys`, optional WHQL/EV-signed `WinDivert64.sys`) + user-mode WFP + route/TUN split tunneling so MVP runs on stock Windows with Secure Boot/HVCI enabled. |
+| **Disk-Persisted Traffic / Diagnostic Logs** | **Replaced** | Strictly in-memory bounded ring-buffer logging with IP/token redaction by default; zero persistent traffic logs on disk. |
+| **Traffic Statistics Display (ping / ↓↑ speed / session totals)** | **Re-implemented** | Clean-room rebuild of the reference counter pipeline: one monotonic service counter is the only source of truth, per-second rates are derived from consecutive samples, EWMA-smoothed (`0.4`), and graphed in a fixed 120-sample in-memory kbps buffer with zero persistence. |
+
+---
+
+## ADR-001 — Multi-Process Topology & 9-Layer Zero-Cycle Solution DAG
+
+### Process & Trust Boundary Topology
+
+```mermaid
+flowchart TD
+    subgraph UserSession["User Desktop Session (Medium Integrity)"]
+        Client["AegisWarp.Client.exe<br/>(WinUI 3 + .NET 8 + Autofac + H.NotifyIcon)"]
+        Cli["AegisWarp.Cli.exe<br/>(Headless Verification & Automation Harness)"]
+    end
+
+    subgraph IPC["Authenticated Local IPC"]
+        Pipe["Windows Named Pipe (HTTP/2 + protobuf-net.Grpc)<br/>HKLM\\SOFTWARE\\AegisWarp\\gRPC\\PipeName<br/>ACL: S-1-5-11 ReadWrite + Peer PID ImagePath Check"]
+    end
+
+    subgraph SystemSession["Privileged Windows Services & Recovery (LocalSystem)"]
+        Svc["AegisWarp.Service.exe<br/>(Kestrel Named Pipe gRPC + Stateless FSM + SmartRouter + Local NetShield DNS + WFP)"]
+        Worker["AegisWarp.TunnelWorker.exe<br/>(Restricted SID LocalSystem Data-Plane Runner)"]
+        Watchdog["AegisWarp.NrptWatchdog.exe<br/>(--pid &lt;ServicePID&gt; / Boot Task --force)"]
+        Restore["AegisWarp.RestoreInternet.exe<br/>(Standalone Elevated WFP + NRPT + Route Reset)"]
+    end
+
+    subgraph NativeEngines["In-Process Native Engines (C++ / Go / Rust)"]
+        Cxx["AegisWarp.IPFilter.dll (C++ WFP)<br/>AegisWarp.NetworkUtil.dll (C++ IPHLPAPI)"]
+        Rust["aegis_dpi_engine.dll (Rust)<br/>DPI Desync + DoH/DoQ/ECH + Radix NetShield"]
+        Go["aegis_tunnel_core.dll (Go)<br/>WireGuardNT / AmneziaWG / MASQUE / uTLS Stealth + Anycast Prober"]
+    end
+
+    subgraph Kernel["Windows Kernel (WHQL-Signed Only for Stock Windows)"]
+        BFE["Windows BFE / WFP + Dnscache NRPT"]
+        Drivers["wintun.sys / wireguard.sys / optional signed WinDivert64.sys"]
+    end
+
+    Client <-->|"gRPC + Peer-PID Auth"| Pipe
+    Cli <-->|"gRPC + Peer-PID Auth"| Pipe
+    Pipe <--> Svc
+    Svc -->|"spawns & supervises"| Worker
+    Svc -->|"spawns --pid"| Watchdog
+    Svc --> Cxx
+    Svc --> Rust
+    Worker --> Go
+    Cxx --> BFE
+    Go --> Drivers
+    Rust --> Drivers
+    Restore -->|"Strips WFP + NRPT + Routes"| BFE
+```
+
+### 9-Layer Directed Acyclic Graph (`cycle_count = 0`)
+
+```mermaid
+flowchart BT
+    L0["Layer 0: 00-Shared (8 projects)<br/>Common.Core, Common.Installers, Logging.*, Serialization.*, EntityMapping.*"]
+    L1["Layer 1: 01-OS (4 projects)<br/>Native, NetworkFilter, OperatingSystems.Contracts, OperatingSystems"]
+    L2["Layer 2: 02-CryptoDnsNetShield (4 projects)<br/>Crypto.Contracts, Crypto, Dns.Contracts, Dns"]
+    L3["Layer 3: 03-Configuration (2 projects)<br/>Configurations.Contracts, Configurations"]
+    L4["Layer 4: 04-ProcessCommunication (5 projects)<br/>ProcessCommunication.{Contracts, Common, EntityMapping, Service, Client}"]
+    L5["Layer 5: 05-Engines (4 projects)<br/>Engines.Contracts, Engines.DpiBypass, Engines.Tunnel, Engines.SmartRouter"]
+    L6["Layer 6: 06-ClientLogic (3 projects)<br/>Client.EventMessaging, Client.Logic.Contracts, Client.Logic"]
+    L7["Layer 7: 07-ClientUI (1 project)<br/>Client.Core"]
+    L8["Layer 8: 08-Hosts (6 projects)<br/>Service, TunnelWorker, NrptWatchdog, RestoreInternet, Cli, Client"]
+
+    L1 --> L0
+    L2 --> L1
+    L2 --> L0
+    L3 --> L0
+    L4 --> L3
+    L4 --> L2
+    L4 --> L1
+    L4 --> L0
+    L5 --> L3
+    L5 --> L2
+    L5 --> L1
+    L5 --> L0
+    L6 --> L5
+    L6 --> L4
+    L6 --> L3
+    L6 --> L2
+    L6 --> L1
+    L6 --> L0
+    L7 --> L6
+    L7 --> L5
+    L7 --> L3
+    L7 --> L2
+    L7 --> L0
+    L8 --> L7
+    L8 --> L6
+    L8 --> L5
+    L8 --> L4
+    L8 --> L3
+    L8 --> L2
+    L8 --> L1
+    L8 --> L0
+```
+
+### Solution Project Inventory & Dependency Rules
+
+| Layer | Folder | Projects | Strict DAG Rule |
+|---|---|---|---|
+| **0** | `src/00-Shared/` | `Common.Core`, `Common.Installers`, `Logging.Contracts`, `Logging`, `Serialization.Contracts`, `Serialization.Json`, `EntityMapping.Contracts`, `EntityMapping` | Only references within Layer 0; `*.Contracts` & `Common.Core` have zero project refs (except `Logging.Contracts -> Common.Core`). |
+| **1** | `src/01-OS/` | `Native`, `NetworkFilter`, `OperatingSystems.Contracts`, `OperatingSystems` | References Layers `0..1` only. |
+| **2** | `src/02-CryptoDnsNetShield/` | `Crypto.Contracts`, `Crypto`, `Dns.Contracts`, `Dns` | References Layers `0..2` only. |
+| **3** | `src/03-Configuration/` | `Configurations.Contracts`, `Configurations` | References Layers `0..3` only. |
+| **4** | `src/04-ProcessCommunication/` | `ProcessCommunication.{Contracts, Common, EntityMapping, Service, Client}` | `Contracts` has **0 project refs**; impls reference Layers `0..4`. |
+| **5** | `src/05-Engines/` | `Engines.Contracts`, `Engines.DpiBypass`, `Engines.Tunnel`, `Engines.SmartRouter` | References Layers `0..5` only (never UI or ProcessCommunication). |
+| **6** | `src/06-ClientLogic/` | `Client.EventMessaging`, `Client.Logic.Contracts`, `Client.Logic` | References Layers `0..6` only; no WinUI dependency. |
+| **7** | `src/07-ClientUI/` | `Client.Core` | ViewModels & navigators; references Layers `0..7`. |
+| **8** | `src/08-Hosts/` | `Service`, `TunnelWorker`, `NrptWatchdog`, `RestoreInternet`, `Cli`, `Client` | Leaf executables only; `NrptWatchdog` has **0 project refs & 0 NuGet refs**. |
+| **9** | `src/09-Native/` | `AegisWarp.IPFilter`, `AegisWarp.NetworkUtil`, `aegis_tunnel_core`, `aegis_dpi_engine` | C++17 / Go / Rust C-ABI DLLs loaded via `NativeBootstrap`. |
+
+---
+
+## ADR-002 — Named-Pipe gRPC IPC Contracts & Peer-Process Authorization
+
+1. **Transport & Discovery:** Kestrel HTTP/2 listener bound to ephemeral pipe `AegisWarp-<random>` (`HKLM\SOFTWARE\AegisWarp\gRPC\PipeName`), created atomically on `AegisWarp.Service` start and deleted on shutdown.
+2. **Pipe ACLs:** `PipeSecurity` grants `ReadWrite` to `S-1-5-11` (Authenticated Users) and `FullControl` to `LocalSystem`.
+3. **Middleware Verification (`NamedPipeAuthorizationMiddleware`):**
+   - Extracts underlying `NamedPipeServerStream` handle and calls `kernel32!GetNamedPipeClientProcessId`.
+   - Resolves connecting PID full executable path via `QueryFullProcessImageNameW`.
+   - Verifies directory parity (or side-by-side versioned sibling `vX.Y.Z\`) against installed `AegisWarp.Service.exe` and compares `FileVersionInfo` parity.
+   - Rejects unauthorized binaries with `HTTP 401 Unauthorized` plus diagnostic headers: `ClientProcessPath`, `ServiceProcessPath`, `InstalledServicePath`, `ClientProcessVersion`, `ServiceProcessVersion`, `InstalledServiceVersion`.
+4. **Contracts (`AegisWarp.ProcessCommunication.Contracts`):**
+   - `IAegisControlService`: `ConnectAsync`, `DisconnectAsync`, `SetOperatingModeAsync`, `ApplySettingsAsync`, `SetDomainOverrideAsync`, `ClearDomainRouteCacheAsync`, `UpdateBlocklistsAsync`, `GetNetworkTrafficAsync`, `RepeatStateAsync`, `RestoreNetworkAsync`.
+   - `IAegisStreamService`: `StreamProtectionStateAsync`, `StreamTelemetryMetricsAsync`, `StreamNetShieldStatsAsync`, `StreamDomainRouteEventsAsync`, `StreamEndpointProbeResultsAsync`.
+   - All `Connect` / `Disconnect` / `Restore` payloads implement `IRetryableEntity` (`Guid RetryId`) with explicit `[ProtoContract]` / `[ProtoMember(N)]` tags.
+
+---
+
+## ADR-003 — Hybrid 3-Engine Architecture & Self-Healing Orchestrator State Machine
+
+### 3 Operating Modes
+1. **Smart Hybrid (Default):**
+   - Clean traffic defaults to **Direct + Engine A (Local Encrypted DNS + NetShield + DPI-Bypass)** — preserving native residential ISP IP (`~0 ms` tunnel overhead, zero datacenter ASN flags).
+   - Residential-IP-sensitive categories (banking, e-government, payment gateways, anti-cheat gaming, major streaming, CAPTCHA-heavy portals) are explicitly pinned to **Direct + Engine A**.
+   - IP-blocked domains/CIDRs, throttled peering paths where Anycast lowers RTT/loss, and user-included privacy apps route via **Engine B (Nearest Anycast Tunnel)**.
+2. **Zero-VPN-IP Accelerator:** Engine A only (Encrypted DoH/DoQ/ECH + Local NetShield + DPI-Bypass + TCP/UDP tuning). Guaranteed 100% native residential ISP IP.
+3. **Full Anycast Privacy:** All system traffic routes through Engine B with full WFP Kill Switch + NRPT DNS Lock + IPv6 protection, honoring user Split-Tunnel Exclusions.
+
+### Self-Healing Escalation & De-escalation Flow
+- **Trigger 1 (ISP Block / DPI on Direct):** TCP `RST` injection, TLS handshake timeout/reset, DNS `NXDOMAIN`/poisoned non-public IP, or SYN blackhole on Direct -> escalate domain to **Engine A (DPI-Bypass)** -> if still unreachable (IP blackhole), escalate to **Engine B (Anycast WireGuardNT)** -> if UDP blocked, escalate to **Obfuscated UDP / MASQUE / Stealth uTLS TCP/443**.
+- **Trigger 2 (Anti-VPN / Captcha Block on Tunnel):** Detects HTTP 403/429/anti-bot block signatures or user 1-click *"Site says disable VPN?"* override -> pins domain to **Direct + Engine A** (or rotates Anycast endpoint if user requests privacy mode).
+- **Local Cache:** Persisted locally in SQLite (`Microsoft.Data.Sqlite`) with TTL, hit counters, and instant 1-click override (`Auto` / `Direct` / `DpiBypass` / `AnycastTunnel`). Zero browsing history synced to cloud; cache can be wiped in 1 click.
+
+### Service `Stateless` Finite State Machine
+
+```mermaid
+stateDiagram-v2
+    [*] --> Disconnected
+    Disconnected --> Probing : ConnectRequested
+    Probing --> Connecting : ProbeSucceeded
+    Probing --> Disconnected : ProbeFailed / DisconnectRequested
+    Connecting --> Connected : TunnelEstablished
+    Connecting --> Failover : TransportBlocked
+    Connecting --> Disconnected : ConnectionError / DisconnectRequested
+    Connected --> Degraded : RouteDegradedDetected
+    Connected --> Disconnecting : DisconnectRequested
+    Degraded --> Failover : FailoverTriggered
+    Degraded --> Connected : HealthRecovered
+    Degraded --> Disconnecting : DisconnectRequested
+    Failover --> Connected : BackupTransportConnected
+    Failover --> Disconnected : AllTransportsFailed / DisconnectRequested
+    Disconnecting --> Disconnected : CleanupCompleted
+    Disconnected --> RecoveryRequired : StaleFirewallDetected
+    RecoveryRequired --> Disconnected : NetworkRestored
+```
+
+`ProtectionStateSideEffects` runs synchronously/deterministically on transitions to apply/tear down:
+1. `IWfpFirewallEngine` (Dynamic/Permanent Kill Switch, LAN allow, Endpoint permit).
+2. `ISplitTunnelBackend` (App/IP/Domain exclusions or inclusions).
+3. `INrptManager` + `NrptWatchdog` (DNS lock).
+4. `INetworkInterfacePolicyLease` (IPv6 protection & Weak Host Send/Receive RAII restoration).
+
+---
+
+## ADR-004 — Accountless WARP Anonymous Registration, Anycast Endpoint Prober & Accelerator
+
+1. **Key Custody:** Locally generated ephemeral X25519 keypair protected via Windows DPAPI (`DataProtectionScope.LocalMachine` for service / `CurrentUser` for UI) inside directories locked with SDDL `O:SYG:SYD:P(A;;FA;;;SY)(A;;SD;;;BA)`. Zero accounts, zero user tokens, zero PII.
+2. **Anonymous Device Provisioning:** Registers ephemeral public key against Cloudflare WARP anonymous registration API via DoH/ECH-resolved bootstrap endpoint (with optional user-supplied/BYO WireGuard, AmneziaWG, or MASQUE profile via `ITunnelTransport`).
+3. **Anycast Endpoint Prober (`IAnycastEndpointProber`):**
+   - Continuously scans nearby Anycast CIDR ranges (`162.159.192.0/24`, `162.159.193.0/24`, `162.159.195.0/24`, `188.114.96.0/24`–`188.114.99.0/24`) across WARP ports (`2408`, `500`, `1701`, `4500`, `443`, `894`, `987`) measuring **RTT, jitter, packet loss, and handshake success**.
+   - Maintains a pre-warmed secondary candidate for sub-second failover.
+4. **Transport Stack & Kernel Tuning (`ITunnelTransport`):**
+   - Primary: **WireGuardNT** (`wireguard.sys`/`wireguard.dll`) or **Wintun** (`wintun.sys`/`wintun.dll`) with **PMTUD** (`1280–1420`), `UdpSendBufferBytes = 2 MiB`, `UdpReceiveBufferBytes = 4 MiB`, `WintunRingBufferBytes = 4 MiB`.
+   - Fallback chain: **WireGuardNT (UDP)** -> **Obfuscated UDP (AmneziaWG junk/header randomization)** -> **MASQUE (HTTP/3 over QUIC)** -> **Stealth TCP/443 (`refraction-networking/utls`)**.
+
+---
+
+## ADR-005 — DPI-Bypass Packet Strategy (Engine A)
+
+Engine A operates **without changing the user's residential IP**:
+1. **Local Encrypted DNS + ECH + Local NetShield (`AegisWarp.Dns` + `aegis_dpi_engine.dll`):**
+   - Listens on loopback (`127.0.0.1:53` / configurable port), resolves via parallel DoH (`RFC 8484`), DoQ (`RFC 9250`), and DoT (`RFC 7858`) with `HTTPS` SVCB / Encrypted Client Hello (ECH) support, poisoned/non-public IP filtering, and `< 1 ms` Radix/Suffix Trie NetShield blocking (`Off`, `Malware & Phishing`, `Malware + Ads + Trackers`, optional `Adult/Gambling`).
+2. **Packet-Level & Proxy DPI Circumvention (`IDpiBypassEngine` / `IDpiPacketEngine`):**
+   - **TLS ClientHello SNI Fragmentation:** Splits ClientHello before/inside the SNI extension across multiple TCP segments (`split-pos=1..2`, disorder/out-of-order optional).
+   - **Auto-Calibrated Low-TTL Fake Packets:** Estimates hop distance to target (`TTL` probing) and injects decoy TLS ClientHello / HTTP payloads with `TTL = hop_to_dpi - 1` so the middlebox parses the decoy while the destination drops it.
+   - **HTTP Host Header Desync:** Case/spacing/split Host header obfuscation for plain HTTP fallback.
+   - **QUIC Initial Obfuscation:** Padding/fragmentation or selective QUIC-to-TCP/TLS fallback when ISP throttles/blocks QUIC Initials.
+   - **Driverless vs. Raw Packet Backend:** Supports both a zero-driver local transparent SOCKS/HTTP/TLS split-proxy path AND an optional WHQL/EV-signed `WinDivert64.sys` raw packet desync backend behind `IDpiPacketEngine`.
+
+---
+
+## ADR-006 — Driver-Signing Compatibility, WFP Kill Switch, Split Tunneling & Crash Recovery
+
+1. **Stock Windows Compatibility (Secure Boot & HVCI Safe):**
+   - MVP uses **zero unsigned kernel drivers**. Only upstream WHQL-signed `wintun.sys`, `wireguard.sys`, and optional WHQL/EV-signed `WinDivert64.sys` are loaded.
+   - `ISplitTunnelBackend` defaults to user-mode WFP ALE filters (`fwpuclnt.dll`) + per-app local transparent proxy / TUN routing + `/32` & `/128` host routes (`iphlpapi.dll`), with an optional future EV-signed WDK callout driver pluggable behind `ISplitTunnelBackend`.
+2. **WFP Kill Switch (`AegisWarp.NetworkFilter` -> `AegisWarp.IPFilter.dll`):**
+   - BFE service running check prior to tunnel activation.
+   - Dynamic session (weight `1001`) auto-releases if `AegisWarp.Service` terminates; Permanent session (weight `1000`) persists across reboots when explicitly enabled.
+   - Explicit permit rules for RFC1918 private LAN (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), loopback, DHCP, mDNS (`224.0.0.251`), active tunnel endpoint IPs, and IPv6 NDP/DHCPv6 or deterministic IPv6 leak blocking.
+3. **4-Layer Crash Recovery Guarantee:**
+   - **Layer 1 (In-Process RAII):** `NetworkInterfacePolicyLease` restores Weak Host Send/Receive; `ServerRoutes.json` route journal reconciles on startup/shutdown.
+   - **Layer 2 (OS Kernel Auto-Cleanup):** Dynamic WFP session auto-drops filters on handle close/process death.
+   - **Layer 3 (Out-of-Process Watchdog):** `AegisWarp.NrptWatchdog.exe --pid <ServicePID>` waits on the service process and purges `AegisWarp` NRPT rules immediately on crash; a boot-time scheduled task runs `--force` on startup.
+   - **Layer 4 (Manual Emergency Tool):** Standalone `AegisWarp.RestoreInternet.exe` (and 1-click UI button) deterministically strips all `AegisWarp` WFP providers/sublayers/filters, NRPT entries, and residual static routes.
+
+---
+
+## ADR-007 — Privacy, Zero-Log Threat Model & Outbound Network Call Ledger
+
+### Threat Model Highlights
+- **Unprivileged UI Compromise / Rogue Local Process:** Mitigated by `PipeSecurity` + `NamedPipeAuthorizationMiddleware` peer-PID executable path verification; rogue binaries receive `401 Unauthorized`.
+- **DLL Hijacking in Privileged Service:** Mitigated by `SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_DEFAULT_DIRS)` and explicit `Resources\` / `x64\` probing.
+- **Traffic / DNS Leaks on Disconnect or Crash:** Mitigated by Dynamic/Permanent WFP Kill Switch, NRPT lock, IPv6 leak rules, and `NrptWatchdog` + `RestoreInternet`.
+- **Browsing History Exposure:** Zero cloud telemetry; DNS query/blocked-domain inspector logs live in bounded in-memory ring buffers unless the user explicitly enables temporary diagnostics. Domain route cache stores only domain->engine override/TTL locally in SQLite with 1-click wipe.
+
+### Complete Outbound Network Call Ledger (Zero Hidden Calls)
+
+| Outbound Call | Destination / Protocol | When Triggered | User Control |
+|---|---|---|---|
+| **Encrypted DNS Bootstrap / Queries** | User-selected or default DoH/DoQ/DoT (`1.1.1.1`, `9.9.9.9`, `8.8.8.8`, `dns.nextdns.io`) | Local DNS resolution & ECH config lookup | Fully configurable Custom DNS |
+| **WARP Anonymous Device Registration** | Cloudflare WARP client registration API (HTTPS over DoH/ECH) | First Engine B activation or manual key rotation | Only when Engine B / Smart Hybrid tunnel enabled |
+| **Anycast Endpoint RTT Probing** | Nearby Anycast CIDR UDP/TCP probes | Pre-connect & background health checks | Interval/mode configurable; disabled in Zero-VPN-IP mode |
+| **Tunnel Data Plane** | Selected Anycast edge or user-imported BYO relay | Tunneled flows only | Mode selector + Split Tunnel + Domain Overrides |
+| **NetShield Blocklist Refresh** | Public open-source lists (HaGeZi, OISD, URLHaus, AdGuard DNS) with SHA-256 verification | Periodic opt-in refresh or manual "Update Lists" | Toggleable auto-update / manual offline use |
+
+---
+
+## ADR-008 — Native FFI Boundaries & CI Export-Verification Matrix
+
+| Native Binary | Language / ABI | Managed Consumer | Core Responsibility |
+|---|---|---|---|
+| `Resources\AegisWarp.IPFilter.dll` | C++17 (`cdecl`, `fwpuclnt.lib`) | `AegisWarp.NetworkFilter` | WFP sessions, transactions, providers, sublayers, dynamic/permanent kill-switch & DNS/LAN/IPv6 filters |
+| `Resources\AegisWarp.NetworkUtil.dll` | C++17 (`cdecl`, `iphlpapi.lib`) | `AegisWarp.OperatingSystems` | Best interface lookup, IPv6 enable/disable, adapter metrics, Weak Host policy helpers |
+| `x64\aegis_dpi_engine.dll` | Rust (`cdylib`, `extern "C"`) | `AegisWarp.Engines.DpiBypass`, `AegisWarp.Dns` | Local DoH/DoQ/ECH proxy, `< 1 ms` Radix NetShield matcher, SNI fragmentation / TTL desync / QUIC obfuscation |
+| `x64\aegis_tunnel_core.dll` | Go 1.27 (`cgo`, `c-shared`) | `AegisWarp.TunnelWorker`, `AegisWarp.Engines.Tunnel` | WireGuardNT/Wintun runner, AmneziaWG obfuscated UDP, MASQUE HTTP/3, uTLS Stealth TCP/443, Anycast prober |
+| `wintun.dll` / `wireguard.dll` | Upstream WHQL C ABI (`stdcall`) | `AegisWarp.TunnelWorker` | Signed L3 Wintun ring adapter & WireGuardNT kernel data plane |
+
+Every `[DllImport]` / `[LibraryImport]` targeting an AegisWarp or shipped native DLL is verified by an automated PE export table check in CI (`0` missing exports).
+
+---
+
+## ADR-009 — Connection Statistics Pipeline (Ping / Jitter / Loss / Throughput)
+
+### Single Source of Truth
+- The service exposes one monotonic byte counter per direction (`GetNetworkTrafficAsync` / `NetworkTrafficUpdatedMessage`). The UI takes the totals **verbatim** from that counter and never accumulates deltas itself, so a dropped, duplicated, or out-of-order sample cannot desynchronize the displayed session totals.
+- Rates are derived only from consecutive counter samples: `(bytes[i] - bytes[i-1]) / (t[i] - t[i-1])`. Elapsed time outside `[0.05 s, 10.0 s]` is treated as a stall and the rate for that interval is reported as zero instead of a spurious spike.
+- Counter regression (service restart / interface reseat) **rebases**: the new counter becomes the baseline, no negative traffic is added to the session totals, and the rate falls back to zero until the next valid interval.
+- Latency, jitter, and packet loss come from the service's endpoint probes (`TelemetryMetricsUpdatedMessage`, `EndpointProbeUpdatedMessage`). A zero RTT means "no live measurement" and is rendered as `--`, never as a fabricated latency.
+
+### Smoothing & History Bounds
+| Parameter | Value | Purpose |
+|---|---|---|
+| `RateSmoothingFactor` | `0.4` | EWMA on the derived rate: reacts to a burst within one poll but does not make the sparkline flicker |
+| History capacity | `120` samples | 2 minutes at the 1 s scheduler cadence |
+| `StaleCounterSeconds` | `5 s` | A silent counter stream decays the displayed speed to zero while the graph and session totals remain |
+| `MinSampleSeconds` / `MaxSampleSeconds` | `0.05` / `10.0` | Rejects clock skew and suspended-machine gaps |
+
+### Ownership & Privacy
+- `ConnectionStatisticsTracker` (`AegisWarp.Client.Core`) owns every number; `DashboardViewModel.ApplyStatistics` is the only member that writes the telemetry labels. UI updates are marshalled through `IUiDispatcher.Enqueue` and the graph redraw is triggered by `SparklineUpdated`.
+- Fixed-size arrays only: no collections that grow with session length, no disk writes, no telemetry upload. History is discarded on disconnect (`Stop`), session totals are reset on the next connect (`Start`).
+- Speeds are formatted `B/s` → `KB/s` → `MB/s` and totals `B` → `KB` → `MB` → `GB` from a single formatter so the panel and the summary line can never disagree.

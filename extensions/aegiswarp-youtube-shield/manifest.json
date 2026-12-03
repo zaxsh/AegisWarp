@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "AegisWarp YouTube Shield",
+  "version": "0.1.1",
+  "description": "Zero-CA companion filter that strips YouTube player/feed ad payloads cleanly.",
+  "content_scripts": [
+    {
+      "matches": ["*://*.youtube.com/*"],
+      "js": ["inject.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
+    }
+  ]
+}
