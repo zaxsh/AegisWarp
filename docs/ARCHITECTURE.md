@@ -260,7 +260,7 @@ Engine A operates **without changing the user's residential IP**:
 | **WARP Anonymous Device Registration** | Cloudflare WARP client registration API (HTTPS over DoH/ECH) | First Engine B activation or manual key rotation | Only when Engine B / Smart Hybrid tunnel enabled |
 | **Anycast Endpoint RTT Probing** | Nearby Anycast CIDR UDP/TCP probes | Pre-connect & background health checks | Interval/mode configurable; disabled in Zero-VPN-IP mode |
 | **Tunnel Data Plane** | Selected Anycast edge or user-imported BYO relay | Tunneled flows only | Mode selector + Split Tunnel + Domain Overrides |
-| **NetShield Blocklist Refresh** | Public open-source lists (HaGeZi, OISD, URLHaus, AdGuard DNS) with SHA-256 verification | Periodic opt-in refresh or manual "Update Lists" | Toggleable auto-update / manual offline use |
+| **NetShield Blocklist Refresh** | Public open-source lists (HaGeZi, OISD, URLHaus, AdGuard DNS, ShadowWhisperer Tracking) with SHA-256 verification | Periodic opt-in refresh or manual "Update Lists" | Toggleable auto-update / manual offline use |
 
 ---
 

@@ -343,11 +343,54 @@ public sealed class TransparentDpiBypassProxy : IDpiBypassEngine, IDpiPacketEngi
             return;
         }
 
-        if (IsBlockedByNetShield(host, out NetShieldCategory cat))
+        NetShieldLevel shieldLevel = Volatile.Read(ref _settings).NetShield;
+        bool stealthIntercept = port == 443 && _youtubeFilter.CanInterceptForStealth(host, shieldLevel);
+
+        if (!stealthIntercept && IsBlockedByNetShield(host, out NetShieldCategory cat))
         {
             EmitNetShieldBlock(host, cat);
             await clientStream.WriteAsync(new byte[] { 0x05, 0x02, 0x00, 0x01, 0, 0, 0, 0, 0, 0 }, ct);
             return;
+        }
+
+        if ((port == 443 && _youtubeFilter.CanIntercept(host, shieldLevel)) || stealthIntercept)
+        {
+            System.Security.Cryptography.X509Certificates.X509Certificate2? leafCert = _youtubeFilter.TryIssueLeafCertificate(host);
+            if (leafCert is not null)
+            {
+                using TcpClient? mitmRemote = await ConnectWithSelfHealingAsync(host, port, decision: null, ct);
+                if (mitmRemote is null)
+                {
+                    await clientStream.WriteAsync(new byte[] { 0x05, 0x05, 0x00, 0x01, 0, 0, 0, 0, 0, 0 }, ct);
+                    return;
+                }
+
+                await clientStream.WriteAsync(new byte[] { 0x05, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0 }, ct);
+                _ = await _youtubeFilter.HandleInterceptedConnectionAsync(
+                    clientStream,
+                    mitmRemote,
+                    leafCert,
+                    host,
+                    ct,
+                    blockedHost =>
+                    {
+                        _netShield?.RecordExternalBlock(blockedHost, NetShieldCategory.Advertisement);
+                        EmitNetShieldBlock(blockedHost, NetShieldCategory.Advertisement);
+                    },
+                    onTrafficBytes: (rxDelta, txDelta) =>
+                    {
+                        if (rxDelta > 0)
+                        {
+                            Interlocked.Add(ref _rxBytes, rxDelta);
+                        }
+
+                        if (txDelta > 0)
+                        {
+                            Interlocked.Add(ref _txBytes, txDelta);
+                        }
+                    });
+                return;
+            }
         }
 
         DomainRoutingDecision decision = await EvaluateRouteAsync(host, ct);
@@ -444,7 +487,10 @@ public sealed class TransparentDpiBypassProxy : IDpiBypassEngine, IDpiPacketEngi
             return;
         }
 
-        if (IsBlockedByNetShield(host, out NetShieldCategory cat))
+        NetShieldLevel shieldLevel = Volatile.Read(ref _settings).NetShield;
+        bool stealthIntercept = isConnect && port == 443 && _youtubeFilter.CanInterceptForStealth(host, shieldLevel);
+
+        if (!stealthIntercept && IsBlockedByNetShield(host, out NetShieldCategory cat))
         {
             EmitNetShieldBlock(host, cat);
             string rawResp = isConnect
@@ -455,7 +501,7 @@ public sealed class TransparentDpiBypassProxy : IDpiBypassEngine, IDpiPacketEngi
             return;
         }
 
-        if (isConnect && _youtubeFilter.CanIntercept(host, Volatile.Read(ref _settings).NetShield))
+        if (isConnect && ((_youtubeFilter.CanIntercept(host, shieldLevel)) || stealthIntercept))
         {
             System.Security.Cryptography.X509Certificates.X509Certificate2? leafCert = _youtubeFilter.TryIssueLeafCertificate(host);
             if (leafCert is not null)

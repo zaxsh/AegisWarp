@@ -7,20 +7,24 @@ Yeni oturum: önce `AGENTS.md` kurallarını uygula, sonra aşağıdaki **Günce
 
 ## 📍 Güncel Durum
 
-- **Son güncelleme:** 2026-12-04 03:34
-- **Son kayıt numarası:** `#009`
+- **Son güncelleme:** 2026-12-05 01:42
+- **Son kayıt numarası:** `#014`
 - **Mimari özeti:** Tek program `App\AegisWarp.exe` (self-contained, .NET 8, WinUI 3); modlar: parametresiz = GUI, `--service`, `--cli`, `--watchdog`, `--restore-internet`, `--tunnel-worker`.
 - **Derleme:** `powershell -ExecutionPolicy Bypass -File scripts\build.ps1` (varsayılan Release) → `App\AegisWarp.exe`
 - **Test:** `powershell -ExecutionPolicy Bypass -File scripts\test.ps1 -Configuration Release`
-- **Son test durumu:** .NET 88/88 geçti (`Architecture`: 8, `Client`: 21, `Security`: 15, `Service`: 22, `Engines`: 22), Rust 3/3 geçti, Go (`go vet` + `go test`) geçti; 0 uyarı / 0 hata.
+- **Son test durumu:** .NET **94/94**, Rust **3/3** ve Go (`go vet` + `go test`) geçti; **0 uyarı / 0 hata**.
+- **Canlı kurulum:** `%LOCALAPPDATA%\Programs\AegisWarp\App` **#014 derlemesiyle güncellendi** (`…DpiBypass.dll` SHA256 `F8893462…`); `AegisWarpService` şu an `Stopped` — yükseltilmiş `Start-Service AegisWarpService` veya yeniden başlatma ile devreye girer.
 
 ---
 
 ## ⏭️ Sıradaki Adımlar / Açık İşler
 
+- [ ] `AegisWarpService`'i yükseltilmiş PowerShell'de başlat (`Start-Service AegisWarpService`) veya yeniden başlat; ardından YouTube izleme sayfasında `282054944` hatasının gittiğini ve reklam engellemenin çalıştığını doğrula. (Kayıt #014; dosyalar zaten kurulu dizine kopyalandı.)
 - [x] `scripts\Install-AegisWarpService.ps1 -StartNow` çalıştırıldı → `AegisWarpService` eski `out\package\AegisWarp-v0.1.1-win-x64\v0.1.1\Service\AegisWarp.Service.exe` yolundan `App\AegisWarp.exe --service` yoluna geçirildi; eski `v0.1.1` klasörü temizlendi. (Kayıt #007)
 - [x] `AegisWarpNrptRecovery` zamanlanmış görevi oluşturuldu ve `App\AegisWarp.exe --watchdog --force` komutunu gösterdiği doğrulandı. (Kayıt #007)
 - [ ] (İsteğe bağlı, kapsam dışı) `AegisWarpService` için `sc.exe failure` kurtarma eylemleri (restart/reboot) tanımlı değil; çökme dayanıklılığı şu an yalnızca önyükleme `AegisWarpNrptRecovery` görevine ve kullanıcı modu `LocalServiceSupervisor` denetimine dayanıyor.
+- [ ] Kurulu istemci (`%LOCALAPPDATA%\Programs\AegisWarp\App\AegisWarp.exe`) ile `AegisWarpService` kernel servisinin executable yolunu yönetici yetkili oturumda hizala (şu an iki dizindeki ikili dosyalar birebir eşitlendi, ancak servis kaydı repo yolunu gösteriyor ve `Stopped` durumda). (Kayıt #010, #011)
+- [x] Karışık reklam/izleyici feed'lerinin kategori ve sayaç eşlemesi düzeltildi (`RadixNetShieldFilterEngine.MatchReversedLabels` üst düğüm kategori önceliğini koruyor); `www.google-analytics.com` → `TrackersBlocked` regresyon testi eklendi. (Kayıt #011)
 
 ---
 
@@ -39,6 +43,90 @@ Yeni oturum: önce `AGENTS.md` kurallarını uygula, sonra aşağıdaki **Günce
 ---
 
 ## 📚 Kayıtlar (en yeni en üstte)
+
+### #014 — 2026-12-05 01:39 — YouTube 282054944: HTML budama önek kaybı düzeltildi + kurulum güncelleme betiği
+- **Yapan:** DeepAI Code (deepseek-v4.1-flash)
+- **Kullanıcı isteği:** "adblocking systemm is causing issues, fix it." — Reklam engelleme açıkken YouTube video sayfası "Bir hata oluştu. Lütfen daha sonra tekrar deneyin." (kod `282054944`) veriyordu.
+- **Yapılanlar:**
+  - Kök neden iki katmanda doğrulandı:
+    1. **Canlıdaki ikili eski:** `AegisWarpService` (`LocalSystem`) hâlâ `%LOCALAPPDATA%\Programs\AegisWarp\App\AegisWarp.exe --service` çalıştırıyor; oradaki `AegisWarp.Engines.DpiBypass.dll` 85.504 B / SHA256 `4F482F97…` / 14:09 sürümü. `#013` düzeltmesini içeren repo derlemesi 87.040 B / `FCA7250E…` idi → #013 canlıya hiç inmemiş.
+    2. **Gizli budama hatası:** `PruneEmbeddedJsonAssignments` ve `ReplaceJsonPropertyValues`, `StringBuilder`'a `searchFrom` ofsetinden itibaren yazıyordu. Bir marker/anahtar taranıp yeniden yazılmadan atlandığında, sonraki gerçek değişiklikte belgenin **başı (DOCTYPE/head) düşüyordu**; bozulan HTML YouTube oynatıcı önyüklemesini kırıyordu.
+  - `YoutubeHttpsAdFilter.cs`:
+    - Her iki budayıcıya `copied` imleci eklendi; yalnızca gerçekten değiştirilen aralıklar atlanıyor, aradaki metin olduğu gibi kopyalanıyor.
+    - `PruneEmbeddedJsonAssignments` içindeki `PruneJsonPayload` çağrısı `try/catch` ile sarıldı; ayrıştırılamayan gömülü JSON akışı bozmuyor, yalnızca atlanıyor.
+    - `TryPruneResponseBody`'ye **bütünlük kapısı** eklendi: `IsIntactRewrite` (JSON için `JsonDocument.Parse` + kök tipi; HTML için `<head`'e kadar olan önek, `</html>` kapanışı, `ytInitial` marker sayısı ve uzunluk tabanı) başarısızsa yanıt **ham hâliyle** aktarılır (`wasModified=false`); budama artık sayfayı bozamaz.
+  - `tests\AegisWarp.Engines.Tests\SmartProxyIntegrationTests.cs`: iki regresyon testi eklendi (`…PreservesHtmlPrefixWhenAnEarlierMarkerIsNotRewritten`, `…PreservesHtmlPrefixWhenAKeyNameAppearsOutsideJson`).
+  - `scripts\Update-AegisWarpInstall.ps1` eklendi: UAC ile kendini yükselten, servisi durduran, `App\*` içeriğini kurulu dizine kopyalayan, servisi başlatan ve `127.0.0.1:10808` dinlemesini + DLL SHA256 eşleşmesini doğrulayan dağıtım betiği (`-DryRun`, `-SkipServiceRestart`, `-SkipGuiRestart`).
+- **Değişen dosyalar:** `src\05-Engines\AegisWarp.Engines.DpiBypass\YoutubeHttpsAdFilter.cs`, `tests\AegisWarp.Engines.Tests\SmartProxyIntegrationTests.cs`, `scripts\Update-AegisWarpInstall.ps1` (yeni), bu günlük.
+- **Doğrulama:**
+  - `scripts\build.ps1 -SkipNative` → **0 uyarı / 0 hata**, `App\AegisWarp.exe` güncellendi.
+  - `scripts\test.ps1 -Configuration Release` → .NET **94/94** (Architecture 8, Engines 27, Client 16, Service 22, Security 21), Rust **3/3**, Go `vet` + `test` temiz.
+  - Gerçek 1.515.258 baytlık YouTube izleme sayfasıyla geçici test: çıktı `<!DOCTYPE html>` ile başlıyor, `</html>` ile bitiyor, `"adPlacements":[]` + `"status":"OK"` + `"streamingData"` korunuyor, `data-aw-ad-style` enjekte ediliyor, uzunluk > %90 (geçici test sonra silindi).
+  - `scripts\Update-AegisWarpInstall.ps1 -NoElevate -DryRun -SkipServiceRestart` → hedef dizini servis `PathName`'inden çözdü, 481 öğe saydı, hiçbir şeyi değiştirmedi.
+- **Kalan sorunlar / notlar:**
+  - **Dağıtım tamamlandı (dosyalar):** `AegisWarpService` 01:40:47'de beklenmedik şekilde sonlandı (SCM olay 7034; sistem proxy'si kapandı, internet doğrudan çalışıyor). Süreç kapanınca dosya kilitleri kalktı; `App\*` içeriği `%LOCALAPPDATA%\Programs\AegisWarp\App` dizinine kopyalandı (481 öğe, 0 hata). SHA256 doğrulaması: `AegisWarp.Engines.DpiBypass.dll` = `F88934628A75C438…` (88.064 B) ve `AegisWarp.exe` repo derlemesiyle birebir aynı.
+  - **YARIM KALDI:** Hizmeti yeniden başlatmak yönetici yetkisi istiyor (`Start-Service` → "Cannot open 'AegisWarpService'"); bu oturumda yükseltilmiş token yok ve UAC istemi (`Start-Process -Verb RunAs`) reddedildi. Hizmet `StartMode=Auto` olduğundan bir sonraki açılışta yeni ikiliyle kendiliğinden başlar; kullanıcı isterse yükseltilmiş PowerShell'de `Start-Service AegisWarpService` (veya `scripts\Update-AegisWarpInstall.ps1`) çalıştırabilir.
+  - Günlük ile gerçek arasındaki fark: `#007` / `#010` / `#011` kayıtları servisin repo `App\` yolundan çalıştığını varsayıyordu; `Win32_Service.PathName` kurulu dizini gösteriyor. Servis yeniden başlatılmadığı sürece repo derlemesi canlıya etki etmiyor.
+
+### #013 — 2026-12-04 14:12 — YouTube oynatıcı hatası ("Bir hata oluştu") giderildi
+- **Yapan:** Antigravity (Gemini 4 Neon)
+- **Kullanıcı isteği:** YouTube video sayfasında çıkan "Bir hata oluştu. Lütfen daha sonra tekrar deneyin." oynatıcı hatasının giderilmesi.
+- **Yapılanlar:**
+  - Kök neden doğrulandı: `#011` kaydında eklenen global `JSON.parse` / `Response.prototype.json` betik enjeksiyonu (`__awYtGuard`), `/youtubei/v1/player/ad_break` sahte `{"responseContext":{}}` kısa devresi, `/api/stats/atr` engellemesi ve `adBreakHeartbeatParams` / `adBreakParams` silinmesi YouTube'un oynatıcı bütünlük kontrolünü tetikleyip oynatmayı durduruyordu.
+  - `YoutubeHttpsAdFilter.cs` güvenli ve oynatmayı bozmayan uBlock-benzeri modele çekildi:
+    - Global JS kancası (`InjectedRuntimePrunerScript`) tamamen kaldırıldı; HTML `<head>` içine yalnızca saf CSP `nonce` uyumlu CSS (`<style data-aw-ad-style="1" nonce="...">`) enjekte ediliyor.
+    - `/youtubei/v1/player/ad_break` sahte kısa devresi ve `/api/stats/atr` engeli kaldırıldı; SPA video tıklamaları için `/youtubei/v1/get_watch` budama listesine eklendi.
+    - `AdPropertyKeys` yalnızca güvenli anahtarlara (`adPlacements`, `playerAds`, `adSlots`, `enforcementMessageViewModel`, `bkaEnforcementMessageViewModel`) indirgendi; `adBreakHeartbeatParams` ve `streamingData.serverAbrStreamingUrl` korunuyor.
+    - `youtubei.googleapis.com` MITM kapsamından çıkarıldı; `Accept-Encoding: gzip, deflate, br` (`zstd` temizleme) korundu.
+  - `SmartProxyIntegrationTests.cs` yeni güvenli davranışa göre güncellendi.
+- **Değişen dosyalar:** `src\05-Engines\AegisWarp.Engines.DpiBypass\YoutubeHttpsAdFilter.cs`, `tests\AegisWarp.Engines.Tests\SmartProxyIntegrationTests.cs`, `AI_WORKLOG.md`
+- **Doğrulama:**
+  - `powershell -ExecutionPolicy Bypass -File scripts\build.ps1 -SkipNative -NoRestore` → **0 uyarı / 0 hata**, `App\AegisWarp.exe` ve `App\AegisWarp.Engines.DpiBypass.dll` (`4F482F97...`) üretildi.
+  - `powershell -ExecutionPolicy Bypass -File scripts\test.ps1 -Configuration Release` → .NET **91/91**, Rust **3/3**, Go `go vet` + `go test` geçti.
+- **Kalan sorunlar / notlar:** `AegisWarpService` şu an `NT AUTHORITY\SYSTEM` yetkisiyle `%LOCALAPPDATA%\Programs\AegisWarp\App\` dizininden çalıştığı için kurulu dizindeki eski `AegisWarp.Engines.DpiBypass.dll` (`C0ED387E...`) dosyası kilitli; yeni derlemenin aktif olması için yönetici PowerShell üzerinden servisin durdurulup dosyaların kopyalanması ve servisin yeniden başlatılması gerekiyor.
+
+### #012 — 2026-12-04 14:03 — AegisWarp GUI uygulaması başlatıldı
+- **Yapan:** Antigravity (Gemini 4 Hydrogen)
+- **Kullanıcı isteği:** Uygulamanın başlatılması ("launch the app please.").
+- **Yapılanlar:**
+  - Penceresi görünmeyen (`MainWindowHandle: 0`) önceki `AegisWarp.exe` örnekleri sonlandırılıp kurulu `AegisWarp.exe` (`%LOCALAPPDATA%\Programs\AegisWarp\App\AegisWarp.exe`) yeniden başlatıldı.
+- **Değişen dosyalar:** yalnızca bu günlük.
+- **Doğrulama:** `Start-Process` → PID `32532`, `MainWindowHandle: 853886`, `HasExited: False`.
+- **Kalan sorunlar / notlar:** Yok.
+
+### #011 — 2026-12-04 13:24 — YouTube reklam engelleme (NetShield HTTPS filtresi) ve izleyici kategori önceliği düzeltildi
+- **Yapan:** Antigravity (Gemini 4 Carbon)
+- **Kullanıcı isteği:** NetShield'in YouTube üzerindeki reklamları engellememesi sorununun giderilmesi ("NetShield is not blocking ads on youtube.").
+- **Yapılanlar:**
+  - Canlı YouTube trafiği ve kaynak kod incelenerek YouTube reklamlarının sızmasına yol açan kök nedenler tespit edildi ve giderildi:
+    1. **`zstd` sıkıştırma atlaması (`YoutubeHttpsAdFilter`):** Chromium tarayıcılar `Accept-Encoding: gzip, deflate, br, zstd` gönderdiğinde YouTube (`ESF`) oturum açıkken `Content-Encoding: zstd` döndürüyordu; `DecompressIfNeeded` `zstd` çözemediği için yanıtı hiç budamadan ham haliyle tarayıcıya aktarıyordu. Giden isteklerde `Accept-Encoding` başlığı `gzip, deflate, br` olarak normalize edildi ve budanabilir uç noktalarda bayat önbellek (`If-None-Match` / `If-Modified-Since`) başlıkları temizlendi.
+    2. **2025/2026 dinamik reklam arası (`ad_break`) ve `clientForecastingAdRenderer` mimarisi:** `/youtubei/v1/player/ad_break` uç noktası yerel olarak `200 OK` boş JSON (`{"responseContext":{}}`) ile kısa devre edildi; `/pcs/activeview` telemetri engellemesine eklendi. Ana video akışının kullandığı `streamingData.serverAbrStreamingUrl` (SABR) dokunulmadan korundu.
+    3. **Eksik YouTube uç noktaları, alan adları ve SOCKS5 yakalama:** `IsPrunableEndpoint` kapsamına `/`, `/results`, `/shorts/`, `/feed/`, `/channel/`, `/@`, `/youtubei/v1/browse`, `/youtubei/v1/search`, `/youtubei/v1/reel/reel_item_watch` ve `/youtubei/v1/reel/reel_watch_sequence` eklendi; `IsYoutubeFilterHost` içine `youtube.com`, `tv.youtube.com`, `youtube-nocookie.com`, `youtubei.googleapis.com` dahil edildi; `DpiBypassModule.HandleSocks5Async` içine de port 443 YouTube TLS yakalama desteği bağlandı.
+    4. **Gelişmiş JSON + HTML budama ve CSP Nonce çalışma zamanı koruması (`YoutubeAdJsonPruner`):** `adBreakParams`, `clientForecastingAdRenderer`, `mastheadAdRenderer`, `playerLegacyDesktopWatchAdsRenderer`, `companionAdRenderer`, `engagement-panel-ads`, `enforcementMessageViewModel` vb. düğümler eklendi; HTML yanıtlarında hem `ytInitialPlayerResponse` hem `ytInitialData` tam JSON ağacı olarak budanıyor ve sayfanın mevcut CSP `nonce` değeriyle Trusted-Types uyumlu `<style nonce="...">` + `<script nonce="...">` (`JSON.parse` ve `Response.prototype.json` kancası) enjekte edilerek Service Worker (`sw.js`) önbellekli geçişler de koruma altına alındı.
+    5. **`LocalSystem` (Kernel Service) sertifika görünürlüğü (`WindowsLocalFilterCaManager`):** Servis `NT AUTHORITY\SYSTEM` altında çalışırken etkileşimli kullanıcının `%LOCALAPPDATA%\AegisWarp\Certs\aegis-local-ca.pfx` dosyasını ve `HKEY_USERS\<SID>\...\Root\Certificates\<Thumbprint>` güven kaydını bulabilmesi sağlandı; yaprak sertifikalara `AuthorityKeyIdentifier` eklendi.
+    6. **NetShield kategori önceliği ve CLI varsayılanı (`RadixNetShieldFilterEngine`, `CliModeRunner`):** Kayıt #010'da tespit edilen karışık `ads-*` listelerinin alt alan adlarında (`www.google-analytics.com`) üst düğümün `Tracker` / `MalwareAndPhishing` kategorisini `Advertisement` olarak ezmesi hatası `MatchReversedLabels` içinde düzeltildi; `ad.youtube.com` / `ads.youtube.com` / `2mdn.net` seed listesine eklendi; `--cli connect` varsayılan NetShield seviyesi `MalwareAdsAndTrackers` yapıldı.
+  - Güncel Release derlemesi `%LOCALAPPDATA%\Programs\AegisWarp\App\` dizinine de eşitlendi ve çalışan kullanıcı oturumu yeniden bağlanarak canlı doğrulandı.
+- **Değişen dosyalar:** `src\01-OS\AegisWarp.OperatingSystems\WindowsLocalFilterCaManager.cs`, `src\02-CryptoDnsNetShield\AegisWarp.Dns\RadixNetShieldFilterEngine.cs`, `src\05-Engines\AegisWarp.Engines.DpiBypass\YoutubeHttpsAdFilter.cs`, `src\05-Engines\AegisWarp.Engines.DpiBypass\DpiBypassModule.cs`, `src\08-Hosts\AegisWarp.Client\Modes\CliModeRunner.cs`, `tests\AegisWarp.Engines.Tests\SmartProxyIntegrationTests.cs`, `AI_WORKLOG.md`
+- **Doğrulama:**
+  - `powershell -ExecutionPolicy Bypass -File scripts\build.ps1` → **0 uyarı / 0 hata**, `App\AegisWarp.exe` üretildi.
+  - `powershell -ExecutionPolicy Bypass -File scripts\test.ps1 -Configuration Release` → .NET **91/91** (8+21+24+16+22), Rust **3/3**, Go `go vet` + `go test` geçti.
+  - Canlı proxy (`127.0.0.1:10808`) doğrulaması: `POST /youtubei/v1/player/ad_break` → `{"responseContext":{}}`; `GET /` ve `GET /watch?v=dQw4w9WgXcQ` (`Accept-Encoding: gzip, deflate, br, zstd` ile) → `__awYtGuard` enjekte edildi, `adPlacements` tamamen temizlendi, `serverAbrStreamingUrl` korundu.
+- **Kalan sorunlar / notlar:** Tarayıcıda daha önceden açık kalan YouTube sekmelerinin veya önbellekli bağlantıların yeni filtreyi kullanması için YouTube sekmesinin bir kez yenilenmesi (`Ctrl+F5`) yeterlidir.
+
+### #010 — 2026-12-04 11:13 — Reklam engelleme sorununun kök nedenleri değişiklik yapılmadan doğrulandı
+- **Yapan:** DeepAI Code (pi)
+- **Kullanıcı isteği:** "ad blocking system doesn't work properly. find out why before changing anything." — koddan veya yapılandırmadan önce sorunun nedenini bulmak.
+- **Yapılanlar:**
+  - NetShield ayarı `MalwareAdsAndTrackers`, kullanıcı modundaki bağlantı `FullAnycastPrivacy/Connected` ve proxy `127.0.0.1:10808` doğrulandı.
+  - Engellemenin tamamen kapalı olmadığı kanıtlandı: HTTP `doubleclick.net` ve cache'deki yeni `telemetry.001-studio.com` istekleri boş `200` yanıtıyla, HTTPS `doubleclick.net` CONNECT isteği `403` ile engellendi; `example.com` kontrol isteği normal `200` döndü.
+  - **Ana kök neden:** Kurulu istemci `%LOCALAPPDATA%\Programs\AegisWarp\App\AegisWarp.exe`, çalışan kernel servis ise `C:\Users\fih\Desktop\AegisWarp\App\AegisWarp.exe --service` yolunda. Same-directory IPC yetkilendirmesi kurulu istemciyi `401 Unauthorized` ile reddediyor; `ServiceConnectionManager` bu yüzden Standalone User Mode'a düşüyor.
+  - Kullanıcı modunda ayrıcalıklı WFP/NRPT yan etkileri uygulanamıyor ve `ProtectionStateSideEffects` yetki hatasını uyarıyla geçerek bağlantıyı sürdürüyor. Etkin NRPT kuralı yok; Windows DNS'i yönlendiriciye gidiyor ve doğrudan `doubleclick.net` / `google-analytics.com` sorguları gerçek IP döndürüyor. Yerel DNS proxy `127.0.0.1:5354` dinlemesine rağmen sistem genelinde kullanılmıyor; proxy kullanmayan uygulamalar NetShield DNS filtresini atlıyor.
+  - Doğrudan UDP sondasıyla yerel DNS proxy'nin kendisinin çalıştığı ayrıca doğrulandı: `doubleclick.net` ve `google-analytics.com` için `0.0.0.0`, `example.com` için gerçek adresler döndü. (`nslookup -port=5354` yanıtsız göründü ancak hammadde UDP testi başarılı; nslookup sonucu kök neden olarak kullanılmadı.)
+  - **İkinci kod hatası:** `NetShieldBlocklistUpdater.DetectCategoryFromFilename` karışık `ads-*` feed'lerinin tüm kurallarını `Advertisement` yapıyor; aynı alan adı seed olarak `Tracker` olsa bile trie'ye son yüklenen kategori yazılıyor. Canlı `www.google-analytics.com` testinde `AdsBlocked` 95→96 artarken `TrackersBlocked` 2'de kaldı. Yani izleyici engelleme çalışsa da sayaç sınıflandırması yanlış.
+  - Hiçbir kaynak kod, servis kaydı, registry veya NetShield ayarı değiştirilmedi; yalnızca tanı sondaları yapıldı.
+- **Değişen dosyalar:** yalnızca bu günlük.
+- **Doğrulama:** Kurulu exe `--cli status --hive hklm` → exit 4 / 401 ve iki farklı executable yolu; repo exe aynı komut → exit 0. Kurulu exe `--cli status --hive hkcu` → `Connected FullAnycastPrivacy`. `Get-DnsClientNrptPolicy -Effective` boş; doğrudan DNS gerçek IP, özel UDP `127.0.0.1:5354` sondası reklam/izleyici için `0.0.0.0`. UI Automation ile Standalone User Mode ve canlı sayaç sınıflandırma hatası gözlendi. Tanı boyunca kaynak kodda fark oluşmadı; son `git diff --check` temiz ve yalnızca bu günlük değişti.
+- **Kalan sorunlar / notlar:** İstemci-servis yol uyumu ve izleyici kategori hatası için düzeltme henüz uygulanmadı. Derleme/test çalıştırılmadı; bulgular canlı çalışma zamanı ve kaynak incelemesiyle kanıtlandı.
 
 ### #009 — 2026-12-04 03:34 — v0.1.1 release'i kesildi ve GitHub yayınlandı (Windows Search düzeltmesi)
 - **Yapan:** DeepAI Code (pi)

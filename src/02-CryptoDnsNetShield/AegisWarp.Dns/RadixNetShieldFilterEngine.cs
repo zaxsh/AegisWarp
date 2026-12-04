@@ -268,8 +268,22 @@ public sealed class RadixNetShieldFilterEngine : INetShieldFilterEngine
             end = dot;
         }
 
-        current.Category = category;
+        if (CategoryPriority(category) >= CategoryPriority(current.Category))
+        {
+            current.Category = category;
+        }
     }
+
+    private static int CategoryPriority(NetShieldCategory category) => category switch
+    {
+        NetShieldCategory.None => 0,
+        NetShieldCategory.Advertisement => 1,
+        NetShieldCategory.AdultContent => 2,
+        NetShieldCategory.Tracker => 3,
+        NetShieldCategory.MalwareAndPhishing => 4,
+        NetShieldCategory.CustomBlock => 5,
+        _ => 0,
+    };
 
     private static NetShieldCategory MatchReversedLabels(TrieNode root, string normalizedDomain)
     {
@@ -295,7 +309,8 @@ public sealed class RadixNetShieldFilterEngine : INetShieldFilterEngine
             }
 
             current = next;
-            if (current.Category != NetShieldCategory.None)
+            if (current.Category != NetShieldCategory.None
+                && CategoryPriority(current.Category) >= CategoryPriority(bestMatch))
             {
                 bestMatch = current.Category;
             }
@@ -329,6 +344,11 @@ public sealed class RadixNetShieldFilterEngine : INetShieldFilterEngine
             "adservice.google.com.tr",
             "googletagservices.com",
             "imasdk.googleapis.com",
+            "video-ad-stats.googlesyndication.com",
+            "ad.youtube.com",
+            "ads.youtube.com",
+            "2mdn.net",
+            "s0.2mdn.net",
             "ads.yahoo.com",
             "taboola.com",
             "outbrain.com",

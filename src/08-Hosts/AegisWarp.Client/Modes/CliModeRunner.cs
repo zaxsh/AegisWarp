@@ -1,3 +1,4 @@
+using AegisWarp.Common.Core;
 using AegisWarp.Native;
 using AegisWarp.ProcessCommunication.Client;
 using AegisWarp.ProcessCommunication.Common;
@@ -143,6 +144,7 @@ internal static class CliModeRunner
                     {
                         Mode = options.Mode,
                         PreferredProtocol = options.Protocol,
+                        NetShieldLevel = (int)options.NetShield,
                     },
                 }, new CallOptions(cancellationToken: ct));
 
@@ -205,9 +207,15 @@ internal static class CliModeRunner
         }
     }
 
-    private static void PrintState(ProtectionStateIpcEntity state) =>
+    private static void PrintState(ProtectionStateIpcEntity state)
+    {
         Console.WriteLine(
             $"State={state.Status} Mode={state.Mode} Protocol={state.ActiveProtocol} Endpoint={state.EndpointIp}:{state.EndpointPort} Mtu={state.NegotiatedMtu} NetworkBlocked={state.NetworkBlocked} Error={state.ErrorCode}");
+        if (!string.IsNullOrWhiteSpace(state.ErrorMessage))
+        {
+            Console.WriteLine($"  ErrorDetail={state.ErrorMessage}");
+        }
+    }
 
     private static bool TryParseArgs(string[] args, out CliOptions? options, out string? error)
     {
@@ -219,6 +227,7 @@ internal static class CliModeRunner
         int timeoutSeconds = 15;
         OperatingModeIpc mode = OperatingModeIpc.SmartHybrid;
         TransportProtocolIpc protocol = TransportProtocolIpc.Auto;
+        NetShieldLevel netShield = NetShieldLevel.MalwareAdsAndTrackers;
         bool keepPermanentKs = false;
         bool removePermanentKs = true;
         int watchCount = 0;
@@ -258,6 +267,13 @@ internal static class CliModeRunner
                     if (i + 1 >= args.Length || !Enum.TryParse(args[++i], ignoreCase: true, out protocol))
                     {
                         error = "Invalid --protocol value.";
+                        return false;
+                    }
+                    break;
+                case "--netshield":
+                    if (i + 1 >= args.Length || !Enum.TryParse(args[++i], ignoreCase: true, out netShield))
+                    {
+                        error = "Invalid --netshield value.";
                         return false;
                     }
                     break;
@@ -326,6 +342,7 @@ internal static class CliModeRunner
             timeoutSeconds,
             mode,
             protocol,
+            netShield,
             keepPermanentKs,
             removePermanentKs,
             watchCount,
@@ -336,7 +353,7 @@ internal static class CliModeRunner
 
     private static void PrintUsage()
     {
-        Console.WriteLine("AegisWarp --cli <command> [--pipe <name>] [--hive <hklm|hkcu>] [--timeout <sec>]");
+        Console.WriteLine("AegisWarp --cli <command> [--pipe <name>] [--hive <hklm|hkcu>] [--timeout <sec>] [--netshield <level>]");
         Console.WriteLine("  status | connect | disconnect | watch | mode <Mode> | override <domain> <Override> | traffic | restore");
     }
 
@@ -347,6 +364,7 @@ internal static class CliModeRunner
         int TimeoutSeconds,
         OperatingModeIpc Mode,
         TransportProtocolIpc Protocol,
+        NetShieldLevel NetShield,
         bool KeepPermanentKillSwitch,
         bool RemovePermanentKillSwitch,
         int WatchCount,

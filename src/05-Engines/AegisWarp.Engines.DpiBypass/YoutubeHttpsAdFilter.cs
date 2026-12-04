@@ -15,12 +15,28 @@ namespace AegisWarp.Engines.DpiBypass;
 
 public static class YoutubeAdJsonPruner
 {
+    // NOTE: YouTube signs and validates these player-response objects. Deleting a key that
+    // participates in the signed payload (e.g. enforcementMessageViewModel /
+    // bkaEnforcementMessageViewModel) fails the player's integrity check and surfaces as the
+    // generic playback error "Bir hata oluştu" with code 282054944. The keys kept here are
+    // only ever emptied into carrier arrays ([]), never removed, so the response shape that
+    // YouTube validates stays intact while the ad payload is gone.
     private static readonly HashSet<string> AdPropertyKeys = new(StringComparer.Ordinal)
     {
         "adPlacements",
         "playerAds",
         "adSlots",
-        "adBreakHeartbeatParams",
+    };
+
+    // YouTube's anti-adblock telemetry hosts. These paths carry no user-visible ad content but
+    // feed the server-side detection pipeline (DCLKSTAT / CATSTAT on the attestation ping):
+    // when they fail, YouTube flags the session and blocks playback after a few videos with
+    // error 282054944. They must be relayed untouched; every other path on these hosts is
+    // still blocked so real ad creatives never load.
+    internal static readonly HashSet<string> AntiAdblockStealthHosts = new(StringComparer.Ordinal)
+    {
+        "googleads.g.doubleclick.net",
+        "static.doubleclick.net",
     };
 
     private static readonly string[] AdRendererKeys =
@@ -31,7 +47,40 @@ public static class YoutubeAdJsonPruner
         "displayAdRenderer",
         "inFeedAdLayoutRenderer",
         "statementBannerRenderer",
+        "mastheadAdRenderer",
+        "videoMastheadAdRenderer",
+        "videoMastheadAdV3Renderer",
+        "playerLegacyDesktopWatchAdsRenderer",
+        "companionAdRenderer",
+        "actionCompanionAdRenderer",
+        "imageCompanionAdRenderer",
+        "promotedVideoRenderer",
+        "compactPromotedVideoRenderer",
+        "compactPromotedItemRenderer",
+        "searchPyvRenderer",
+        "adBreakServiceRenderer",
+        "clientForecastingAdRenderer",
+        "brandVideoSingletonRenderer",
+        "brandVideoShelfRenderer",
+        "bannerPromoRenderer",
     ];
+
+    private static readonly string[] EmbeddedJsonAssignmentMarkers =
+    [
+        "var ytInitialPlayerResponse = ",
+        "var ytInitialData = ",
+        "window[\"ytInitialPlayerResponse\"] = ",
+        "window[\"ytInitialData\"] = ",
+    ];
+
+    private const string InjectedAdStyleRules =
+        "ytd-ad-slot-renderer,ytd-in-feed-ad-layout-renderer,ytd-banner-promo-renderer," +
+        "ytd-statement-banner-renderer,ytd-display-ad-renderer,ytd-promoted-sparkles-web-renderer," +
+        "ytd-promoted-sparkles-text-search-renderer,ytd-player-legacy-desktop-watch-ads-renderer," +
+        "ytd-companion-slot-renderer,ytd-action-companion-ad-renderer,ytd-image-companion-ad-renderer," +
+        "ytd-engagement-panel-section-list-renderer[target-id^=\"engagement-panel-ads\"]," +
+        "ytd-enforcement-message-view-model," +
+        "#masthead-ad,#player-ads{display:none!important}";
 
     public static string PruneJsonPayload(string json)
     {
@@ -65,10 +114,15 @@ public static class YoutubeAdJsonPruner
         }
 
         string updated = html;
+        foreach (string marker in EmbeddedJsonAssignmentMarkers)
+        {
+            updated = PruneEmbeddedJsonAssignments(updated, marker);
+        }
+
         updated = ReplaceJsonPropertyValues(updated, "\"adPlacements\"", "[]");
         updated = ReplaceJsonPropertyValues(updated, "\"playerAds\"", "[]");
         updated = ReplaceJsonPropertyValues(updated, "\"adSlots\"", "[]");
-        updated = ReplaceJsonPropertyValues(updated, "\"adBreakHeartbeatParams\"", "\"\"");
+        updated = InjectHeadAdStyleIfApplicable(updated);
         return updated;
     }
 
@@ -77,9 +131,21 @@ public static class YoutubeAdJsonPruner
         if (node is JsonObject obj)
         {
             List<string>? toRemove = null;
+            List<string>? toEmpty = null;
             foreach (KeyValuePair<string, JsonNode?> kv in obj)
             {
                 if (AdPropertyKeys.Contains(kv.Key))
+                {
+                    // Structure-preserving ad removal: empty the array in place instead of
+                    // deleting the key. YouTube validates the signed player response and a
+                    // missing key (vs. an empty one) triggers the 282054944 integrity error.
+                    if (kv.Value is JsonArray)
+                    {
+                        toEmpty ??= [];
+                        toEmpty.Add(kv.Key);
+                    }
+                }
+                else if (string.Equals(kv.Key, "masthead", StringComparison.Ordinal) && kv.Value is not null && ContainsAdRenderer(kv.Value))
                 {
                     toRemove ??= [];
                     toRemove.Add(kv.Key);
@@ -87,6 +153,16 @@ public static class YoutubeAdJsonPruner
                 else if (kv.Value is not null)
                 {
                     PruneNode(kv.Value);
+                }
+            }
+
+            // Deferred until after enumeration: writing obj[key] during the loop would
+            // invalidate the enumerator (InvalidOperationException).
+            if (toEmpty is not null)
+            {
+                foreach (string key in toEmpty)
+                {
+                    obj[key] = new JsonArray();
                 }
             }
 
@@ -147,12 +223,170 @@ public static class YoutubeAdJsonPruner
             }
         }
 
+        if (obj.TryGetPropertyValue("engagementPanelSectionListRenderer", out JsonNode? panel) && panel is JsonObject panelObj)
+        {
+            string? panelId = (panelObj["panelIdentifier"] ?? panelObj["targetId"])?.GetValue<string>();
+            if (!string.IsNullOrEmpty(panelId) && panelId.StartsWith("engagement-panel-ads", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
         return false;
+    }
+
+    private static string PruneEmbeddedJsonAssignments(string html, string marker)
+    {
+        int searchFrom = 0;
+        int copied = 0;
+        StringBuilder? sb = null;
+
+        while (searchFrom < html.Length)
+        {
+            int idx = html.IndexOf(marker, searchFrom, StringComparison.Ordinal);
+            if (idx < 0)
+            {
+                break;
+            }
+
+            int pos = idx + marker.Length;
+            while (pos < html.Length && char.IsWhiteSpace(html[pos]))
+            {
+                pos++;
+            }
+
+            if (pos >= html.Length || html[pos] != '{')
+            {
+                searchFrom = pos;
+                continue;
+            }
+
+            int valueEnd = ScanBalancedJsonValueEnd(html, pos);
+            if (valueEnd <= pos)
+            {
+                searchFrom = pos + 1;
+                continue;
+            }
+
+            string rawJson = html[pos..valueEnd];
+            string prunedJson;
+            try
+            {
+                prunedJson = PruneJsonPayload(rawJson);
+            }
+            catch (Exception)
+            {
+                searchFrom = valueEnd;
+                continue;
+            }
+
+            if (!string.Equals(prunedJson, rawJson, StringComparison.Ordinal))
+            {
+                // Copy from the last emitted position, not from the search cursor: markers that
+                // were scanned without being rewritten would otherwise drop the document prefix.
+                sb ??= new StringBuilder(html.Length);
+                sb.Append(html, copied, pos - copied);
+                sb.Append(prunedJson);
+                copied = valueEnd;
+            }
+
+            searchFrom = valueEnd;
+        }
+
+        if (sb is null)
+        {
+            return html;
+        }
+
+        sb.Append(html, copied, html.Length - copied);
+        return sb.ToString();
+    }
+
+    private static string InjectHeadAdStyleIfApplicable(string html)
+    {
+        if (html.Contains("data-aw-ad-style", StringComparison.Ordinal))
+        {
+            return html;
+        }
+
+        int headIdx = html.IndexOf("<head", StringComparison.OrdinalIgnoreCase);
+        if (headIdx < 0)
+        {
+            return html;
+        }
+
+        int headClose = html.IndexOf('>', headIdx);
+        if (headClose < 0)
+        {
+            return html;
+        }
+
+        string? nonce = TryExtractFirstScriptNonce(html);
+        string nonceAttr = string.IsNullOrEmpty(nonce) ? string.Empty : $" nonce=\"{nonce}\"";
+        string injection = $"<style data-aw-ad-style=\"1\"{nonceAttr}>{InjectedAdStyleRules}</style>";
+
+        var sb = new StringBuilder(html.Length + injection.Length);
+        sb.Append(html, 0, headClose + 1);
+        sb.Append(injection);
+        sb.Append(html, headClose + 1, html.Length - (headClose + 1));
+        return sb.ToString();
+    }
+
+    private static string? TryExtractFirstScriptNonce(string html)
+    {
+        int searchFrom = 0;
+        while (searchFrom < html.Length)
+        {
+            int scriptIdx = html.IndexOf("<script", searchFrom, StringComparison.OrdinalIgnoreCase);
+            if (scriptIdx < 0)
+            {
+                return null;
+            }
+
+            int tagEnd = html.IndexOf('>', scriptIdx);
+            if (tagEnd < 0)
+            {
+                return null;
+            }
+
+            ReadOnlySpan<char> tagSpan = html.AsSpan(scriptIdx, tagEnd - scriptIdx);
+            int nonceIdx = tagSpan.IndexOf("nonce=\"", StringComparison.OrdinalIgnoreCase);
+            if (nonceIdx >= 0)
+            {
+                int valStart = nonceIdx + 7;
+                int valEndRel = tagSpan[valStart..].IndexOf('"');
+                if (valEndRel > 0)
+                {
+                    string candidate = tagSpan.Slice(valStart, valEndRel).ToString();
+                    if (IsSafeNonceToken(candidate))
+                    {
+                        return candidate;
+                    }
+                }
+            }
+
+            searchFrom = tagEnd + 1;
+        }
+
+        return null;
+    }
+
+    private static bool IsSafeNonceToken(string value)
+    {
+        foreach (char c in value)
+        {
+            if (!(char.IsLetterOrDigit(c) || c is '-' or '_' or '+' or '/' or '='))
+            {
+                return false;
+            }
+        }
+        return value.Length > 0;
     }
 
     private static string ReplaceJsonPropertyValues(string input, string quotedKey, string replacementLiteral)
     {
         int searchFrom = 0;
+        int copied = 0;
         StringBuilder? sb = null;
 
         while (searchFrom < input.Length)
@@ -171,7 +405,7 @@ public static class YoutubeAdJsonPruner
 
             if (pos >= input.Length || input[pos] != ':')
             {
-                searchFrom = idx + quotedKey.Length;
+                searchFrom = pos;
                 continue;
             }
 
@@ -193,9 +427,12 @@ public static class YoutubeAdJsonPruner
                 continue;
             }
 
+            // Copy from the last emitted position, not from the search cursor: skipped matches
+            // (an unrelated string containing the key name) must never drop earlier bytes.
             sb ??= new StringBuilder(input.Length);
-            sb.Append(input, searchFrom, pos - searchFrom);
+            sb.Append(input, copied, pos - copied);
             sb.Append(replacementLiteral);
+            copied = valueEnd;
             searchFrom = valueEnd;
         }
 
@@ -204,7 +441,7 @@ public static class YoutubeAdJsonPruner
             return input;
         }
 
-        sb.Append(input, searchFrom, input.Length - searchFrom);
+        sb.Append(input, copied, input.Length - copied);
         return sb.ToString();
     }
 
@@ -283,12 +520,50 @@ public sealed class YoutubeHttpsAdFilter(ILocalFilterCaManager? caManager, IAegi
         }
 
         string normalized = host.Trim().TrimEnd('.').ToLowerInvariant();
-        return normalized is "www.youtube.com" or "m.youtube.com" or "music.youtube.com";
+        return normalized is "www.youtube.com"
+            or "youtube.com"
+            or "m.youtube.com"
+            or "music.youtube.com"
+            or "tv.youtube.com"
+            or "www.youtube-nocookie.com"
+            or "youtube-nocookie.com";
+    }
+
+    public static bool IsAntiAdblockStealthHost(string host)
+    {
+        if (string.IsNullOrWhiteSpace(host))
+        {
+            return false;
+        }
+
+        return YoutubeAdJsonPruner.AntiAdblockStealthHosts.Contains(host.Trim().TrimEnd('.').ToLowerInvariant());
+    }
+
+    private static bool IsStealthTelemetryPath(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return false;
+        }
+
+        string normalized = path.Split('?')[0];
+        return normalized.StartsWith("/pagead/id", StringComparison.OrdinalIgnoreCase)
+            || normalized.StartsWith("/instream/ad_status.js", StringComparison.OrdinalIgnoreCase)
+            || normalized.StartsWith("/measurement/follow_on", StringComparison.OrdinalIgnoreCase);
     }
 
     public bool CanIntercept(string host, NetShieldLevel level) =>
         level >= NetShieldLevel.MalwareAdsAndTrackers
         && IsYoutubeFilterHost(host)
+        && caManager is not null
+        && caManager.IsTrustedInCurrentUserRoot();
+
+    // Intercept the anti-adblock telemetry hosts so their paths can be filtered individually
+    // (telemetry relayed, real ad creatives still blocked) instead of a whole-host CONNECT
+    // block that YouTube's detection pipeline treats as an ad blocker.
+    public bool CanInterceptForStealth(string host, NetShieldLevel level) =>
+        level >= NetShieldLevel.MalwareAdsAndTrackers
+        && IsAntiAdblockStealthHost(host)
         && caManager is not null
         && caManager.IsTrustedInCurrentUserRoot();
 
@@ -341,7 +616,8 @@ public sealed class YoutubeHttpsAdFilter(ILocalFilterCaManager? caManager, IAegi
         string host,
         CancellationToken ct,
         Action<string>? onAdBlocked = null,
-        Action<long, long>? onTrafficBytes = null)
+        Action<long, long>? onTrafficBytes = null,
+        RemoteCertificateValidationCallback? upstreamCertificateValidator = null)
     {
         long rxTotal = 0;
         long txTotal = 0;
@@ -361,6 +637,7 @@ public sealed class YoutubeHttpsAdFilter(ILocalFilterCaManager? caManager, IAegi
             {
                 TargetHost = host,
                 ApplicationProtocols = [.. Http11Protocols],
+                RemoteCertificateValidationCallback = upstreamCertificateValidator,
             }, ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -385,7 +662,32 @@ public sealed class YoutubeHttpsAdFilter(ILocalFilterCaManager? caManager, IAegi
                 txTotal += reqBytes;
                 onTrafficBytes?.Invoke(0, reqBytes);
 
-                if (IsAdTelemetryPath(path))
+                bool stealthHost = IsAntiAdblockStealthHost(host);
+                if (stealthHost)
+                {
+                    if (!IsStealthTelemetryPath(path))
+                    {
+                        // Real ad creative/traffic on the telemetry host: block it, but answer
+                        // 204 so the page's promise chain stays happy instead of surfacing a
+                        // visible network failure the player can flag.
+                        onAdBlocked?.Invoke(host);
+                        byte[] stealthNoContent = Encoding.ASCII.GetBytes("HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n");
+                        await clientSsl.WriteAsync(stealthNoContent, ct);
+                        await clientSsl.FlushAsync(ct);
+                        rxTotal += stealthNoContent.Length;
+                        onTrafficBytes?.Invoke(stealthNoContent.Length, 0);
+                        if (ShouldCloseConnection(reqHdr))
+                        {
+                            break;
+                        }
+
+                        continue;
+                    }
+
+                    // Anti-adblock telemetry ping: relay untouched. Failing paths here are a
+                    // primary signal YouTube uses to flag the session (error 282054944).
+                }
+                else if (IsAdTelemetryPath(path))
                 {
                     onAdBlocked?.Invoke(host);
                     byte[] noContent = Encoding.ASCII.GetBytes("HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n");
@@ -400,7 +702,8 @@ public sealed class YoutubeHttpsAdFilter(ILocalFilterCaManager? caManager, IAegi
                     continue;
                 }
 
-                await WriteHeaderAndBodyAsync(remoteSsl, reqHdr, reqBody, ct);
+                bool isPrunableReq = !stealthHost && IsPrunableEndpoint(path);
+                await WriteHeaderAndBodyAsync(remoteSsl, reqHdr, reqBody, stripConditionalCache: isPrunableReq, ct);
 
                 HttpHeaderBlock? respHdr = await ReadHeaderBlockAsync(remoteSsl, ct);
                 if (respHdr is null)
@@ -409,7 +712,7 @@ public sealed class YoutubeHttpsAdFilter(ILocalFilterCaManager? caManager, IAegi
                 }
 
                 bool isMethodHead = reqHdr.StartLine.StartsWith("HEAD ", StringComparison.OrdinalIgnoreCase);
-                bool shouldPrune = !isMethodHead && IsPrunableEndpoint(path) && respHdr.StatusCode == 200;
+                bool shouldPrune = !isMethodHead && isPrunableReq && respHdr.StatusCode == 200;
 
                 if (shouldPrune)
                 {
@@ -478,13 +781,28 @@ public sealed class YoutubeHttpsAdFilter(ILocalFilterCaManager? caManager, IAegi
         || path.StartsWith("/pagead/", StringComparison.OrdinalIgnoreCase)
         || path.StartsWith("/ptracking", StringComparison.OrdinalIgnoreCase)
         || path.StartsWith("/get_midroll_info", StringComparison.OrdinalIgnoreCase)
-        || path.StartsWith("/api/stats/atr", StringComparison.OrdinalIgnoreCase);
+        || path.StartsWith("/pcs/activeview", StringComparison.OrdinalIgnoreCase);
 
     private static bool IsPrunableEndpoint(string path) =>
         path.StartsWith("/youtubei/v1/player", StringComparison.OrdinalIgnoreCase)
+        || path.StartsWith("/youtubei/v1/get_watch", StringComparison.OrdinalIgnoreCase)
         || path.StartsWith("/youtubei/v1/next", StringComparison.OrdinalIgnoreCase)
+        || path.StartsWith("/youtubei/v1/browse", StringComparison.OrdinalIgnoreCase)
+        || path.StartsWith("/youtubei/v1/search", StringComparison.OrdinalIgnoreCase)
+        || path.StartsWith("/youtubei/v1/reel/reel_item_watch", StringComparison.OrdinalIgnoreCase)
+        || path.StartsWith("/youtubei/v1/reel/reel_watch_sequence", StringComparison.OrdinalIgnoreCase)
+        || path.Equals("/", StringComparison.Ordinal)
+        || path.StartsWith("/?", StringComparison.Ordinal)
         || path.Equals("/watch", StringComparison.OrdinalIgnoreCase)
-        || path.StartsWith("/watch?", StringComparison.OrdinalIgnoreCase);
+        || path.StartsWith("/watch?", StringComparison.OrdinalIgnoreCase)
+        || path.Equals("/results", StringComparison.OrdinalIgnoreCase)
+        || path.StartsWith("/results?", StringComparison.OrdinalIgnoreCase)
+        || path.StartsWith("/shorts/", StringComparison.OrdinalIgnoreCase)
+        || path.StartsWith("/feed/", StringComparison.OrdinalIgnoreCase)
+        || path.StartsWith("/channel/", StringComparison.OrdinalIgnoreCase)
+        || path.StartsWith("/@", StringComparison.Ordinal)
+        || path.StartsWith("/c/", StringComparison.OrdinalIgnoreCase)
+        || path.StartsWith("/user/", StringComparison.OrdinalIgnoreCase);
 
     private static byte[] TryPruneResponseBody(string path, HttpHeaderBlock headers, byte[] rawBody, out bool wasModified)
     {
@@ -496,17 +814,106 @@ public sealed class YoutubeHttpsAdFilter(ILocalFilterCaManager? caManager, IAegi
         {
             byte[] plainBytes = DecompressIfNeeded(rawBody, encoding);
             string text = Encoding.UTF8.GetString(plainBytes);
-            string prunedText = contentType.Contains("json", StringComparison.OrdinalIgnoreCase) || path.StartsWith("/youtubei/", StringComparison.OrdinalIgnoreCase)
+            bool isJson = contentType.Contains("json", StringComparison.OrdinalIgnoreCase)
+                || path.StartsWith("/youtubei/", StringComparison.OrdinalIgnoreCase);
+            bool isHtml = !isJson && (string.IsNullOrEmpty(contentType) || contentType.Contains("html", StringComparison.OrdinalIgnoreCase));
+            if (!isJson && !isHtml)
+            {
+                return rawBody;
+            }
+
+            string prunedText = isJson
                 ? YoutubeAdJsonPruner.PruneJsonPayload(text)
                 : YoutubeAdJsonPruner.PruneWatchHtml(text);
 
-            wasModified = !string.Equals(prunedText, text, StringComparison.Ordinal);
-            return wasModified ? Encoding.UTF8.GetBytes(prunedText) : rawBody;
+            if (string.Equals(prunedText, text, StringComparison.Ordinal))
+            {
+                return rawBody;
+            }
+
+            // Never hand the browser a rewrite it cannot parse. A truncated or malformed page
+            // surfaces as YouTube's generic player error (282054944), so integrity wins over
+            // ad removal: fall back to the untouched body when the rewrite is not intact.
+            if (!IsIntactRewrite(text, prunedText, isJson))
+            {
+                return rawBody;
+            }
+
+            wasModified = true;
+            return Encoding.UTF8.GetBytes(prunedText);
         }
         catch (Exception)
         {
+            wasModified = false;
             return rawBody;
         }
+    }
+
+    private static bool IsIntactRewrite(string original, string rewritten, bool isJson)
+    {
+        if (isJson)
+        {
+            try
+            {
+                using JsonDocument document = JsonDocument.Parse(rewritten);
+                return document.RootElement.ValueKind is JsonValueKind.Object or JsonValueKind.Array;
+            }
+            catch (JsonException)
+            {
+                return false;
+            }
+        }
+
+        // The HTML rewrite only edits inline JSON payloads after the document head, so the
+        // document prefix and the closing tag must survive byte-for-byte.
+        int prefixLength = Math.Min(32, original.Length);
+        int headIndex = original.IndexOf("<head", StringComparison.OrdinalIgnoreCase);
+        if (headIndex >= 0)
+        {
+            prefixLength = Math.Min(prefixLength, headIndex);
+        }
+
+        if (rewritten.Length < prefixLength
+            || !original.AsSpan(0, prefixLength).SequenceEqual(rewritten.AsSpan(0, prefixLength)))
+        {
+            return false;
+        }
+
+        if (EndsWithClosingHtmlTag(original) && !EndsWithClosingHtmlTag(rewritten))
+        {
+            return false;
+        }
+
+        // A lossy rewrite is the failure mode that corrupts the player bootstrap: the document
+        // keeps its script assignments and stays in the same size class as the original.
+        return CountOccurrences(original, "ytInitial") == CountOccurrences(rewritten, "ytInitial")
+            && rewritten.Length >= original.Length / 2;
+    }
+
+    private static int CountOccurrences(string text, string value)
+    {
+        int count = 0;
+        int index = 0;
+        while ((index = text.IndexOf(value, index, StringComparison.Ordinal)) >= 0)
+        {
+            count++;
+            index += value.Length;
+        }
+
+        return count;
+    }
+
+    private static bool EndsWithClosingHtmlTag(string html)
+    {
+        int end = html.Length;
+        while (end > 0 && char.IsWhiteSpace(html[end - 1]))
+        {
+            end--;
+        }
+
+        const string ClosingTag = "</html>";
+        return end >= ClosingTag.Length
+            && html.AsSpan(end - ClosingTag.Length, ClosingTag.Length).Equals(ClosingTag, StringComparison.OrdinalIgnoreCase);
     }
 
     private static byte[] DecompressIfNeeded(byte[] raw, string encoding)
@@ -810,7 +1217,12 @@ public sealed class YoutubeHttpsAdFilter(ILocalFilterCaManager? caManager, IAegi
         return total;
     }
 
-    private static async Task WriteHeaderAndBodyAsync(Stream dest, HttpHeaderBlock hdr, byte[]? body, CancellationToken ct)
+    private static async Task WriteHeaderAndBodyAsync(
+        Stream dest,
+        HttpHeaderBlock hdr,
+        byte[]? body,
+        bool stripConditionalCache,
+        CancellationToken ct)
     {
         var sb = new StringBuilder();
         sb.Append(hdr.StartLine).Append("\r\n");
@@ -822,6 +1234,20 @@ public sealed class YoutubeHttpsAdFilter(ILocalFilterCaManager? caManager, IAegi
             {
                 continue;
             }
+
+            if (stripConditionalCache &&
+                (string.Equals(name, "If-None-Match", StringComparison.OrdinalIgnoreCase)
+                 || string.Equals(name, "If-Modified-Since", StringComparison.OrdinalIgnoreCase)))
+            {
+                continue;
+            }
+
+            if (string.Equals(name, "Accept-Encoding", StringComparison.OrdinalIgnoreCase))
+            {
+                sb.Append("Accept-Encoding: gzip, deflate, br\r\n");
+                continue;
+            }
+
             sb.Append(name).Append(": ").Append(value).Append("\r\n");
         }
 

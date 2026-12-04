@@ -31,6 +31,13 @@ public sealed class NetShieldBlocklistUpdater : INetShieldBlocklistUpdater
             ]
         ),
         (
+            "trackers-shadowwhisperer.txt",
+            [
+                "https://adguardteam.github.io/HostlistsRegistry/assets/filter_69.txt",
+                "https://raw.githubusercontent.com/AdguardTeam/HostlistsRegistry/main/assets/filter_69.txt",
+            ]
+        ),
+        (
             "malware-hagezi-tif.txt",
             [
                 "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/tif.mini.txt",

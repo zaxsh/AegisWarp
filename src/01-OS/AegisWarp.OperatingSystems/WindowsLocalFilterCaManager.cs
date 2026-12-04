@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using AegisWarp.Logging.Contracts;
 using AegisWarp.OperatingSystems.Contracts;
+using Microsoft.Win32;
 
 namespace AegisWarp.OperatingSystems;
 
@@ -41,10 +42,22 @@ public sealed class WindowsLocalFilterCaManager : ILocalFilterCaManager
                 return false;
             }
 
-            using var store = new X509Store(StoreName.Root, StoreLocation.CurrentUser);
-            store.Open(OpenFlags.ReadOnly);
-            X509Certificate2Collection matches = store.Certificates.Find(X509FindType.FindByThumbprint, ca.Thumbprint, validOnly: false);
-            return matches.Count > 0;
+            using (var store = new X509Store(StoreName.Root, StoreLocation.CurrentUser))
+            {
+                store.Open(OpenFlags.ReadOnly);
+                X509Certificate2Collection matches = store.Certificates.Find(X509FindType.FindByThumbprint, ca.Thumbprint, validOnly: false);
+                if (matches.Count > 0)
+                {
+                    return true;
+                }
+            }
+
+            if (WindowsSystemProxyManager.IsRunningAsLocalSystem())
+            {
+                return IsTrustedInLocalMachineOrInteractiveUserRoot(ca.Thumbprint);
+            }
+
+            return false;
         }
         catch (Exception)
         {
@@ -177,6 +190,11 @@ public sealed class WindowsLocalFilterCaManager : ILocalFilterCaManager
         var sanBuilder = new SubjectAlternativeNameBuilder();
         sanBuilder.AddDnsName(normalizedHost);
         req.CertificateExtensions.Add(sanBuilder.Build());
+        if (ca.Extensions["2.5.29.14"] is not null)
+        {
+            req.CertificateExtensions.Add(
+                X509AuthorityKeyIdentifierExtension.CreateFromCertificate(ca, includeKeyIdentifier: true, includeIssuerAndSerial: false));
+        }
 
         byte[] serial = RandomNumberGenerator.GetBytes(16);
         serial[0] &= 0x7F;
@@ -202,20 +220,120 @@ public sealed class WindowsLocalFilterCaManager : ILocalFilterCaManager
             return _caCert;
         }
 
-        if (!File.Exists(_caPfxPath))
+        foreach (string candidatePath in EnumerateCandidateCaPfxPaths())
         {
-            return null;
+            if (!File.Exists(candidatePath))
+            {
+                continue;
+            }
+
+            try
+            {
+                var loaded = new X509Certificate2(candidatePath, string.Empty, X509KeyStorageFlags.Exportable);
+                if (loaded.HasPrivateKey && loaded.NotAfter > DateTime.UtcNow.AddDays(1))
+                {
+                    _caCert = loaded;
+                    return _caCert;
+                }
+                loaded.Dispose();
+            }
+            catch (Exception)
+            {
+            }
+        }
+
+        return null;
+    }
+
+    private IEnumerable<string> EnumerateCandidateCaPfxPaths()
+    {
+        yield return _caPfxPath;
+
+        if (!WindowsSystemProxyManager.IsRunningAsLocalSystem())
+        {
+            yield break;
+        }
+
+        string commonPath = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+            "AegisWarp",
+            "Certs",
+            "aegis-local-ca.pfx");
+        yield return commonPath;
+
+        string usersRoot = Path.Combine(Environment.GetEnvironmentVariable("SystemDrive") ?? "C:", "Users");
+        if (!Directory.Exists(usersRoot))
+        {
+            yield break;
+        }
+
+        List<string> userCertPaths = [];
+        try
+        {
+            foreach (string userDir in Directory.EnumerateDirectories(usersRoot))
+            {
+                string candidate = Path.Combine(userDir, "AppData", "Local", "AegisWarp", "Certs", "aegis-local-ca.pfx");
+                if (File.Exists(candidate))
+                {
+                    userCertPaths.Add(candidate);
+                }
+            }
+        }
+        catch (Exception)
+        {
+        }
+
+        userCertPaths.Sort((a, b) => File.GetLastWriteTimeUtc(b).CompareTo(File.GetLastWriteTimeUtc(a)));
+        foreach (string path in userCertPaths)
+        {
+            yield return path;
+        }
+    }
+
+    internal static bool IsTrustedInLocalMachineOrInteractiveUserRoot(string thumbprint)
+    {
+        if (string.IsNullOrWhiteSpace(thumbprint))
+        {
+            return false;
+        }
+
+        string normalizedThumbprint = thumbprint.Trim().ToUpperInvariant();
+        try
+        {
+            using var machineStore = new X509Store(StoreName.Root, StoreLocation.LocalMachine);
+            machineStore.Open(OpenFlags.ReadOnly);
+            if (machineStore.Certificates.Find(X509FindType.FindByThumbprint, normalizedThumbprint, validOnly: false).Count > 0)
+            {
+                return true;
+            }
+        }
+        catch (Exception)
+        {
         }
 
         try
         {
-            _caCert = new X509Certificate2(_caPfxPath, string.Empty, X509KeyStorageFlags.Exportable);
-            return _caCert;
+            foreach (string sid in Registry.Users.GetSubKeyNames())
+            {
+                if (sid.Equals(".DEFAULT", StringComparison.OrdinalIgnoreCase)
+                    || sid.EndsWith("_Classes", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                string certKeyPath = $@"{sid}\Software\Microsoft\SystemCertificates\Root\Certificates\{normalizedThumbprint}";
+                using RegistryKey? certKey = Registry.Users.OpenSubKey(certKeyPath, writable: false);
+                if (certKey is not null)
+                {
+                    return true;
+                }
+            }
         }
         catch (Exception)
         {
-            return null;
         }
+
+        return false;
     }
 
     private X509Certificate2 LoadOrCreateCa()

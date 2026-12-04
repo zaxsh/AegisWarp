@@ -32,6 +32,18 @@ public sealed class LocalNetShieldPerformanceTests
     }
 
     [Fact]
+    public void RadixNetShield_MixedAdvertisementRulesCannotDowngradeTrackerCategoryOrStats()
+    {
+        var engine = new RadixNetShieldFilterEngine();
+        engine.LoadDomains(NetShieldCategory.Advertisement, ["google-analytics.com"]);
+
+        Assert.Equal(NetShieldCategory.Tracker, engine.Evaluate("www.google-analytics.com", NetShieldLevel.MalwareAdsAndTrackers));
+        NetShieldStats stats = engine.GetStats();
+        Assert.Equal(1, stats.TrackersBlocked);
+        Assert.Equal(0, stats.AdsBlocked);
+    }
+
+    [Fact]
     public void RadixNetShield_Handles100kDomainsAnd10kLookupsWellUnderThreshold()
     {
         var engine = new RadixNetShieldFilterEngine();
