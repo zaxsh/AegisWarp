@@ -7,8 +7,8 @@ Yeni oturum: önce `AGENTS.md` kurallarını uygula, sonra aşağıdaki **Günce
 
 ## 📍 Güncel Durum
 
-- **Son güncelleme:** 2026-12-04 (bu oturum)
-- **Son kayıt numarası:** `#006`
+- **Son güncelleme:** 2026-12-04 03:08
+- **Son kayıt numarası:** `#008`
 - **Mimari özeti:** Tek program `App\AegisWarp.exe` (self-contained, .NET 8, WinUI 3); modlar: parametresiz = GUI, `--service`, `--cli`, `--watchdog`, `--restore-internet`, `--tunnel-worker`.
 - **Derleme:** `powershell -ExecutionPolicy Bypass -File scripts\build.ps1` (varsayılan Release) → `App\AegisWarp.exe`
 - **Test:** `powershell -ExecutionPolicy Bypass -File scripts\test.ps1 -Configuration Release`
@@ -18,8 +18,9 @@ Yeni oturum: önce `AGENTS.md` kurallarını uygula, sonra aşağıdaki **Günce
 
 ## ⏭️ Sıradaki Adımlar / Açık İşler
 
-- [ ] (Kullanıcı, Yönetici PowerShell) `scripts\Install-AegisWarpService.ps1 -StartNow` çalıştırılarak `AegisWarpService` eski `out\package\AegisWarp-v0.1.1-win-x64\v0.1.1\Service\AegisWarp.Service.exe` yolundan `App\AegisWarp.exe --service` yoluna geçirilecek; script eski `v0.1.1` klasörünü de temizler.
-- [ ] Bu geçişten sonra `AegisWarpNrptRecovery` zamanlanmış görevinin `App\AegisWarp.exe --watchdog --force` komutunu gösterdiği doğrulanmalı; şu an bu görev hiç yok (`Install-AegisWarpService.ps1` çalıştığında oluşturulacak).
+- [x] `scripts\Install-AegisWarpService.ps1 -StartNow` çalıştırıldı → `AegisWarpService` eski `out\package\AegisWarp-v0.1.1-win-x64\v0.1.1\Service\AegisWarp.Service.exe` yolundan `App\AegisWarp.exe --service` yoluna geçirildi; eski `v0.1.1` klasörü temizlendi. (Kayıt #007)
+- [x] `AegisWarpNrptRecovery` zamanlanmış görevi oluşturuldu ve `App\AegisWarp.exe --watchdog --force` komutunu gösterdiği doğrulandı. (Kayıt #007)
+- [ ] (İsteğe bağlı, kapsam dışı) `AegisWarpService` için `sc.exe failure` kurtarma eylemleri (restart/reboot) tanımlı değil; çökme dayanıklılığı şu an yalnızca önyükleme `AegisWarpNrptRecovery` görevine ve kullanıcı modu `LocalServiceSupervisor` denetimine dayanıyor.
 
 ---
 
@@ -38,6 +39,56 @@ Yeni oturum: önce `AGENTS.md` kurallarını uygula, sonra aşağıdaki **Günce
 ---
 
 ## 📚 Kayıtlar (en yeni en üstte)
+
+### #008 — 2026-12-04 03:08 — Windows Search'te çıkmıyor sorunu giderildi; kurulum artık uygulamayı aratılabilir yapıyor
+- **Yapan:** DeepAI Code (pi)
+- **Kullanıcı isteği:** "Windows Search'de aratınca çıkmıyor" şikâyetinin giderilmesi; kurulum bitince uygulamanın aratılarak bulunabilir olması için proje dosyalarının güncellenmesi. Kullanıcı ayrıca "her bilgisayarda benimki gibi olacağı diye bir şey yok, ona göre bir yöntem bul" diyerek çözümün **makine-özelü olmamasını** istedi.
+- **Yapılanlar:**
+  - Kök neden araştırıldı: bu makinede Başlat Menüsü'nde hiç `AegisWarp` kısayolu yoktu (kayıt #004'teki sessiz kurulum/kaldırma testi kısayolu silmiş, kayıt #002'nin oluşturduğu kısayol da yoktu). `scripts\Install-AegisWarp.ps1` çalıştırılarak kullanıcı kısayolu oluşturuldu ama Windows Search hâlâ bulamadı.
+  - **Windows Search kapsamı (crawl scope) kesin olarak çıkarıldı** (`HKLM\SOFTWARE\Microsoft\Windows Search\CrawlScopeManager\...\DefaultRules` ve `WorkingSetRules` + `SYSTEMINDEX` sorguları):
+    - `Users\` → DAHİL; `Users\fih\AppData\` ve `Users\*\AppData\` → **HARİÇ** → yani bu makinede kullanıcının Start Menu'sü hiç indekslenmiyor.
+    - `ProgramData\` → HARİÇ **ama** `ProgramData\Microsoft\Windows\Start Menu\` → **DAHİL** (özel istisna) → tüm-kullanıcılar Start Menu'sü indeksleniyor.
+    - İndekste 46 Başlat Menüsü kaydı vardı, hepsi `muse-sbx-r1` profilindeydi; `fih` profilinden hiç yok.
+  - Buna göre iki evrensel yöntem benimsendi (makine-özelü hack değil): Windows Search'in uygulamaları yalnızca **Başlat Menüsü kısayollarından** bulmasından yararlanarak (1) kullanıcı Start Menu'sü ve (2) tüm-kullanıcılar Start Menu'sü olmak üzere **iki kaydı da yazmak**. Normal bir Windows'ta kullanıcı kaydı indekslenir; bu makinede olduğu gibi kullanıcı `AppData`'sı hariç tutulmuş makineelerde tüm-kullanıcılar kaydı devreye girer.
+  - `installer\setup.ps1` güncellendi:
+    - **Sessiz kurulumlarda Start Menu kaydı artık her zaman yazılıyor.** Önceki kodda `-Silent -DesktopShortcut` birlinde (bootstrap'in kendi belgeleyeceği örnek komut tam olarak buydu) `$wantStart` `false` kalıyordu → kurulan uygulama Windows Search'te görünmüyordu. **Bu, asıl kod hatasıydı.**
+    - Yeni `-NoStartMenuShortcut` anahtarı eklendi (açıkça vazgeçmek için); `-NoShortcuts` davranışı korundu.
+    - Kayıtlar `%APPDATA%\...\Start Menu\Programs` **ve** `%ProgramData%\...\Start Menu\Programs` olmak üzere iki konuma yazılıyor; tüm-kullanıcılar konumu yazılabilir değilse (yönetici değilse) atlanıyor.
+    - `Test-DirWritable` yardımcı fonksiyonu eklendi (tüm-kullanıcılar klasörünü denemede yazma yoluyla sınamak için).
+    - `Show-Help` ve `.NOTES` dokümanı güncellendi.
+  - `scripts\Install-AegisWarp.ps1` de aynı davranışa göre güncellendi (iki konum + yazılabilirlik sınaması + kullanıcı Start Menu dizininin garanti altına alınması).
+- **Değişen dosyalar:** `installer\setup.ps1`, `scripts\Install-AegisWarp.ps1`, bu günlük. (`out\` altına değil, doğrudan kaynak dosyalar düzenlendi; derleme/test değişmediği için yeniden derleme yapılmadı.)
+- **Doğrulama:**
+  - `[System.Management.Automation.Language.Parser]::ParseFile` → iki script de sözdizimi temiz.
+  - Gerçek kurulum akışı test edildi (`out\installer\stage-universal\setup.ps1`, güncel kopya ile):
+    - Kullanıcı kapsamı, `-Silent -DesktopShortcut` (yeni kod) → **Start Menu kaydı artık oluşturuluyor** (eski kodda oluşmuyordu).
+    - Yönetici yetkisiyle aynı komut → üç kayıt da oluşturuldu ve hepsi `%LOCALAPPDATA%\Programs\AegisWarp\App\AegisWarp.exe`'yi gösteriyor: kullanıcı Start Menu, tüm-kullanıcılar Start Menu, Masaüstü.
+  - Windows Search indeksine karşı doğrulama (`ADODB` + `Search.CollatorDSO` ile `SYSTEMINDEX` sorgusu): `aegiswarp` → **3 sonuç**: `ProgramData\...\Başlat Menüsü\Programlar\AegisWarp.lnk`, `Kullanıcılar\fih\Masaüstü\AegisWarp.lnk` ve repo klasörü. Kısayol oluşturulmasından ~19 sn sonra indekslendi.
+  - Kaldırma (`Remove-Shortcuts`) her iki Start Menu konumunu da siliyor ve `-ErrorAction SilentlyContinue` kullandığı için yönetici olmadan tüm-kullanıcılar kaydında hata vermiyor.
+- **Kalan sorunlar / notlar:**
+  - Kullanıcı Start Menu kısayolu bu makinede **indekslenmiyor** (`Users\fih\AppData\` hariç tutulmuş). Bu bir ortam ayarı; normal Windows'ta varsayılan olarak indekslenir. Çözümün doğruluğu bundan bağımsız olarak iki konuma yazma ile sağlandı.
+  - `setup.ps1 -Scope Machine` olan kurulumların varsayılan hedefi `C:\Program Files\AegisWarp`; yönetici kurulumda tüm-kullanıcılar kaydı otomatik yazılır.
+  - Çok benzer kurulumlar (`bootstrap.ps1` içindeki `-Silent -DesktopShortcut -SkipPrereqs` örneği) için ayrı düzenleme gerekmedi: düzeltme `setup.ps1` tarafında olduğu için örnek komut da artık doğru davranıyor.
+
+### #007 — 2026-12-04 02:38 — Eski paketten çalışan servis tek-exe'ye geçirildi, eksik `AegisWarpNrptRecovery` görevi oluşturuldu
+- **Yapan:** DeepAI Code (pi)
+- **Kullanıcı isteği:** #005'te raporlanan iki bulgunun düzeltilmesi — (1) `AegisWarpService`'in hâlâ eski `out\package\AegisWarp-v0.1.1-win-x64\...\AegisWarp.Service.exe` yolundan çalışıyor olması, (2) `AegisWarpNrptRecovery` zamanlanmış görevinin hiç var olmaması.
+- **Yapılanlar:**
+  - Yönetici yetkisiyle `scripts\Install-AegisWarpService.ps1 -StartNow` çalıştırıldı (UAC ile yükseltilmiş yardımcı süreç üzerinden).
+  - Servis yeniden kaydedildi: `sc.exe create AegisWarpService binPath= "App\AegisWarp.exe" --service start= auto` + açıklama satırı + önyükleme NRPT kurtarma görevi.
+  - Eski servis kilidi açılınca legacy paket klasörü `out\package\AegisWarp-v0.1.1-win-x64` script tarafından silindi.
+  - Eşzamanlı ajanla çakışma yönetildi: `scripts\package.ps1` → `scripts\build.ps1` zincirinin, servis `App\` üzerinden çalışırken `build.ps1`'nin "AegisWarpService is currently running from ... Stop the service" hatası vereceği tespit edildi. (Bu hesapta peer mesajlaşma kapalı olduğu — `provider_unavailable` — bilgi notu iletilmedi.) `App\AegisWarp.exe` hash'i bilinçli olarak **değiştirilmedi**, yeniden derleme yapılmadı.
+- **Değişen dosyalar:** yalnızca bu günlük. (Sistem tarafında: servis kaydı + zamanlanmış görev; repo dosyası değişmedi.)
+- **Doğrulama:**
+  - Yetkili bağlamda: `AegisWarpService` Path=`C:\Users\fih\Desktop\AegisWarp\App\AegisWarp.exe --service`, State=Running, StartMode=Auto, süreç PID 46668 / 02:37:57'de başlamış.
+  - `AegisWarpNrptRecovery`: State=Ready, TaskPath=`\`, Principal=SYSTEM / RunLevel=Highest, Action=`...App\AegisWarp.exe --watchdog --force`, Trigger=MSFT_TaskBootTrigger (önyüklemede çalışır).
+  - İşlevsel test: `App\AegisWarp.exe --cli status` → `State=Disconnected Mode=SmartHybrid Protocol=Auto Endpoint=:0 Mtu=0 NetworkBlocked=False Error=0` (named-pipe IPC sağlıklı).
+  - `Get-FileHash App\AegisWarp.exe` = `c1a83cf323e51e6bbe7350bec8dae9d7e917f5b2cdf2938297b56cbe9cceb312` → release'daki setup ile birebir aynı (kayıt #006), release bayatlamadı.
+  - `out\package\` artık yalnızca paket dosyalarını içeriyor (`AegisWarp-v0.1.0-Setup.exe`, 2× Portable.zip, 2× `.zip`, `SHA256SUMS-v0.1.0.txt`); `AegisWarp-v*` klasörü kalmadı.
+  - Standart kullanıcı bağlamında `Get-ScheduledTask` / `Test-Path` "erişim engellendi" veriyor — bu görevin VAR olduğunu ama SYSTEM'a ait olduğunu gösterir; kesin okuma yetkili bağlamda yapıldı.
+- **Kalan sorunlar / notlar:**
+  - `sc.exe qfailure AegisWarpService` çıktısı boş: çökme kurtarma eylemi (restart/reboot) tanımlı değil. Önyükleme kurtarması `AegisWarpNrptRecovery` göreviyle sağlanıyor; istenirse yönetici yetkisiyle `sc.exe failure` eylemleri eklenebilir (kapsam dışı bırakıldı).
+  - Servis artık `App\AegisWarp.exe` dosyasını kilitlediğinden, `scripts\build.ps1` ve `scripts\package.ps1` çalıştırılmadan önce `Stop-Service AegisWarpService` (yönetici) gerekir — bu koruma `build.ps1` içinde mevcut ve anlaşılır hatayla duruyor.
 
 ### #006 — 2026-12-04 — GitHub repo + evrensel setup release doğrulama oturumu (yeni iş gerekmedi)
 - **Yapan:** DeepAI Code (pi)

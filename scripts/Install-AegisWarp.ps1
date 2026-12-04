@@ -16,15 +16,37 @@ if (-not (Test-Path $AppExe)) {
 $WshShell = New-Object -ComObject WScript.Shell
 $WorkingDir = Split-Path -Parent $AppExe
 
-$StartMenuDir = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs"
-$StartMenuShortcut = Join-Path $StartMenuDir "AegisWarp.lnk"
-$sc = $WshShell.CreateShortcut($StartMenuShortcut)
-$sc.TargetPath = $AppExe
-$sc.WorkingDirectory = $WorkingDir
-if (Test-Path $IconPath) { $sc.IconLocation = "$IconPath,0" }
-$sc.Description = "AegisWarp — Zero-Telemetry Hybrid Accelerator & Privacy Suite"
-$sc.Save()
-Write-Host "Created Start Menu shortcut: $StartMenuShortcut -> $AppExe" -ForegroundColor Green
+function Test-DirWritable([string]$Path) {
+    if (-not (Test-Path -LiteralPath $Path)) { return $false }
+    try {
+        $probe = Join-Path $Path ('.__aw_probe_{0}.tmp' -f ([Guid]::NewGuid().ToString('N').Substring(0, 8)))
+        [System.IO.File]::WriteAllText($probe, 'probe')
+        Remove-Item -LiteralPath $probe -Force
+        return $true
+    }
+    catch { return $false }
+}
+
+# Windows Search finds installed applications only through their Start Menu
+# shortcut. Write the per-user entry and, when the machine-wide Start Menu is
+# writable (elevated), the all-users entry so the app is discoverable for every
+# account on this computer.
+$UserStartMenuDir = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs"
+$CommonStartMenuDir = Join-Path $env:ProgramData "Microsoft\Windows\Start Menu\Programs"
+$StartMenuDirs = @($UserStartMenuDir)
+if (Test-DirWritable $CommonStartMenuDir) { $StartMenuDirs += $CommonStartMenuDir }
+New-Item -ItemType Directory -Path $UserStartMenuDir -Force | Out-Null
+
+foreach ($StartMenuDir in $StartMenuDirs) {
+    $StartMenuShortcut = Join-Path $StartMenuDir "AegisWarp.lnk"
+    $sc = $WshShell.CreateShortcut($StartMenuShortcut)
+    $sc.TargetPath = $AppExe
+    $sc.WorkingDirectory = $WorkingDir
+    if (Test-Path $IconPath) { $sc.IconLocation = "$IconPath,0" }
+    $sc.Description = "AegisWarp — Zero-Telemetry Hybrid Accelerator & Privacy Suite"
+    $sc.Save()
+    Write-Host "Created Start Menu shortcut: $StartMenuShortcut -> $AppExe" -ForegroundColor Green
+}
 
 if (-not $NoRootShortcut) {
     $RootShortcut = Join-Path $Root "AegisWarp.lnk"

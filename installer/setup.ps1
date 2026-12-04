@@ -20,7 +20,7 @@
 
 .EXAMPLE
     powershell -NoProfile -ExecutionPolicy Bypass -File setup.ps1 -Action Install -Scope User -Silent -DesktopShortcut
-    (unattended per-user install)
+    (unattended per-user install - a Start Menu entry is always written, see NOTES)
 
 .EXAMPLE
     powershell -NoProfile -ExecutionPolicy Bypass -File setup.ps1 -Action Portable -InstallDir "D:\Tools\AegisWarp" -Silent
@@ -29,6 +29,13 @@
 .EXAMPLE
     powershell -NoProfile -ExecutionPolicy Bypass -File setup.ps1 -Action Uninstall -Silent
     (unattended uninstall)
+
+.NOTES
+    Windows Search resolves a query to installed applications only through their
+    Start Menu shortcut. The installer therefore always writes the Start Menu entry
+    for unattended installs (per-user, plus the all-users one when the machine-wide
+    Start Menu is writable), even when the caller only asked for a desktop shortcut.
+    Use -NoStartMenuShortcut or -NoShortcuts to opt out explicitly.
 #>
 [CmdletBinding()]
 param(
@@ -42,6 +49,7 @@ param(
 
     [switch]$DesktopShortcut,
     [switch]$StartMenuShortcut,
+    [switch]$NoStartMenuShortcut,
     [switch]$NoShortcuts,
     [switch]$Service,
     [switch]$Launch,
@@ -304,6 +312,17 @@ function New-Shortcut([string]$LinkPath, [string]$Target, [string]$WorkDir, [str
     Write-Ok ($S.ShortcutOk -f $LinkPath)
 }
 
+function Test-DirWritable([string]$Path) {
+    if (-not (Test-Path -LiteralPath $Path)) { return $false }
+    try {
+        $probe = Join-Path $Path ('.__aw_probe_{0}.tmp' -f ([Guid]::NewGuid().ToString('N').Substring(0, 8)))
+        [System.IO.File]::WriteAllText($probe, 'probe')
+        Remove-Item -LiteralPath $probe -Force
+        return $true
+    }
+    catch { return $false }
+}
+
 function Get-UninstallKeyPath([string]$ScopeName) {
     if ($ScopeName -eq 'Machine') {
         return 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\AegisWarp'
@@ -459,20 +478,39 @@ function Invoke-Install {
     $wantStart = $StartMenuShortcut.IsPresent
     if (-not $NoShortcuts) {
         if ($Script:Silent) {
-            if (-not $DesktopShortcut -and -not $StartMenuShortcut) { $wantStart = $true }
+            # Windows Search resolves a query to installed applications only through
+            # their Start Menu shortcut. Keep the Start Menu entry in unattended
+            # installs even when the caller asked only for a desktop shortcut;
+            # otherwise a fresh install is invisible to Windows Search. Both the
+            # per-user and the machine-wide Start Menu are written below, so the
+            # entry is picked up whichever of the two a given machine keeps in its
+            # Windows Search crawl scope.
+            $wantStart = -not $NoStartMenuShortcut
         } else {
             $wantDesktop = Test-Yes (Read-Choice $S.ShortcutPrompt 'y')
             $wantStart = Test-Yes (Read-Choice $S.StartPrompt 'y')
         }
+        if ($NoStartMenuShortcut) { $wantStart = $false }
     }
 
     if ($wantStart) {
-        $startMenu = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\AegisWarp.lnk'
-        if ($scopeName -eq 'Machine') {
-            $commonStart = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs'
-            if ($isAdmin) { $startMenu = Join-Path $commonStart 'AegisWarp.lnk' }
+        # Both Start Menu locations are default Windows Search crawl-scope roots:
+        #   %APPDATA%\...\Start Menu\Programs      - this account
+        #   %ProgramData%\...\Start Menu\Programs  - every account (elevation needed)
+        # Writing both keeps the app discoverable on machines that index only one of
+        # them, and makes an elevated install visible to every account on the box.
+        $startTargets = New-Object System.Collections.ArrayList
+        $userStartDir = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'
+        $commonStartDir = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs'
+        New-Item -ItemType Directory -Path $userStartDir -Force | Out-Null
+        [void]$startTargets.Add((Join-Path $userStartDir 'AegisWarp.lnk'))
+        if (Test-DirWritable $commonStartDir) {
+            [void]$startTargets.Add((Join-Path $commonStartDir 'AegisWarp.lnk'))
         }
-        New-Shortcut -LinkPath $startMenu -Target $appExe -WorkDir $workDir -Description $desc
+
+        foreach ($link in $startTargets) {
+            New-Shortcut -LinkPath $link -Target $appExe -WorkDir $workDir -Description $desc
+        }
     }
 
     if ($wantDesktop) {
@@ -616,6 +654,8 @@ Unattended usage:
     setup.ps1 -Action Uninstall -Silent [-InstallDir "C:\Program Files\AegisWarp"]
 Switches:
     -DesktopShortcut / -StartMenuShortcut   create shortcuts
+    -NoStartMenuShortcut                    skip the Start Menu entry (app then stays
+                                            invisible to Windows Search)
     -NoShortcuts                            create none
     -Service                                install the Windows service (admin)
     -Launch                                 start AegisWarp after install
