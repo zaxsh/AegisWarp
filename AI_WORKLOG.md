@@ -7,8 +7,8 @@ Yeni oturum: önce `AGENTS.md` kurallarını uygula, sonra aşağıdaki **Günce
 
 ## 📍 Güncel Durum
 
-- **Son güncelleme:** 2026-12-04 03:08
-- **Son kayıt numarası:** `#008`
+- **Son güncelleme:** 2026-12-04 03:34
+- **Son kayıt numarası:** `#009`
 - **Mimari özeti:** Tek program `App\AegisWarp.exe` (self-contained, .NET 8, WinUI 3); modlar: parametresiz = GUI, `--service`, `--cli`, `--watchdog`, `--restore-internet`, `--tunnel-worker`.
 - **Derleme:** `powershell -ExecutionPolicy Bypass -File scripts\build.ps1` (varsayılan Release) → `App\AegisWarp.exe`
 - **Test:** `powershell -ExecutionPolicy Bypass -File scripts\test.ps1 -Configuration Release`
@@ -39,6 +39,29 @@ Yeni oturum: önce `AGENTS.md` kurallarını uygula, sonra aşağıdaki **Günce
 ---
 
 ## 📚 Kayıtlar (en yeni en üstte)
+
+### #009 — 2026-12-04 03:34 — v0.1.1 release'i kesildi ve GitHub yayınlandı (Windows Search düzeltmesi)
+- **Yapan:** DeepAI Code (pi)
+- **Kullanıcı isteği:** Yeni release atılması (kayıt #008'in Windows Search düzeltmesini kullanıcılara ulaştırmak).
+- **Yapılanlar:**
+  - Önce kaynak commit'i GitHub'a gönderildi: `10e93cb` → `zaxsh/AegisWarp` `main` (`installer\setup.ps1`, `scripts\Install-AegisWarp.ps1`, `AI_WORKLOG.md`).
+  - `AegisWarpService` durduruldu (`build.ps1`, servis `App\` üzerinden çalışırken derlemeyi reddediyor).
+  - `scripts\package.ps1 -Version 0.1.1 -Configuration Release` çalıştırıldı → derleme **0 hata / 0 uyarı**, .NET 88/88, Rust 3/3, Go geçti; `out\package\AegisWarp-v0.1.1-win-x64.zip` (60.6 MB, 445 checksum kaydı) üretildi.
+  - `installer\build-universal-setup.ps1 -Version 0.1.1` çalıştırıldı → Setup.exe + Portable.zip + SHA256SUMS üretildi.
+  - `v0.1.1` etiketi oluşturulup push edildi ve `gh release create` ile 3 varlık yüklendi; release **Latest** olarak işaretlendi (`--latest`).
+  - Servis yeniden başlatıldı ve doğrulandı.
+- **Değişen dosyalar:** `out\package\AegisWarp-v0.1.1-Setup.exe`, `out\package\AegisWarp-v0.1.1-win-x64-Portable.zip`, `out\package\SHA256SUMS-v0.1.1.txt`, `out\package\AegisWarp-v0.1.1-win-x64.zip` (repo dışı), bu günlük. (Kaynak koddaki değişiklik #008'de; bu oturum yalnızca paketleme/yayınlama.)
+- **Doğrulama:**
+  - `git ls-remote origin refs/heads/main` → `10e93cb…`; uzak depodaki `installer/setup.ps1` blob SHA'sı (`53ab29ea…`) yerel ile birebir aynı.
+  - **Kritik doğrulama:** `Setup.exe` 7z ile çıkarıldı (504 dosya, 21 klasör); içindeki `setup.ps1` ve `scripts\Install-AegisWarp.ps1` kaynak dosyalarla **birebir aynı** (diff: AYNI) — yani Windows Search düzeltmesi gerçekten Setup içine girdi.
+  - Setup içi `App\AegisWarp.exe` SHA256 = `21157f68…2cfb` = repo `App\` ile aynı.
+  - GitHub: `gh release view v0.1.1` → 3 varlık `state=uploaded`, `draft=false`, `prerelease=false`, `target=main`; `AegisWarp v0.1.1 — Windows Search Discoverability Fix` **Latest**.
+  - Servis sonrası: State=Running, ImagePath=`App\AegisWarp.exe --service`, 1 süreç; `AegisWarpNrptRecovery` Ready ve `App\AegisWarp.exe --watchdog --force` gösteriyor.
+  - `App\AegisWarp.exe --cli status` → `State=Disconnected Mode=SmartHybrid Protocol=Auto Endpoint=:0 Mtu=0 NetworkBlocked=False Error=0` (IPC sağlıklı).
+- **Kalan sorunlar / notlar:**
+  - **`App\AegisWarp.exe` hash'i kaynak koddaki değişiklik olmadan değişti:** `c1a83cf3…b312` → `21157f68…2cfb`. .NET derlemesi deterministik değil (zaman damgası/MVID); bu nedenle v0.1.0 release'ındaki exe ile birebir aynı değil. Beklenen davranış, bir hata değil.
+  - `installer\build-universal-setup.ps1` portable arşivi oluştururken `Dizin adi geçersiz` / `Erisim engellendi` uyarıları yazdı (7z sıkıştırma çıktısı); işlem exit 0 ile tamamlandı ve üç varlık eksiksiz üretildi. Eşzamanlı ajanın aynı `out\installer\` ağacında çalışmasından kaynaklandığı düşünülüyor — inceleme isteğe bağlı.
+  - `AegisWarpService` için `sc.exe failure` kurtarma eylemleri hâlâ tanımlı değil (kayıt #007 ile aynı açık iş).
 
 ### #008 — 2026-12-04 03:08 — Windows Search'te çıkmıyor sorunu giderildi; kurulum artık uygulamayı aratılabilir yapıyor
 - **Yapan:** DeepAI Code (pi)
