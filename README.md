@@ -21,7 +21,7 @@
 
 1. **Smart Hybrid (Default):** Keeps your native residential IP on clean/sensitive traffic; escalates censored or throttled domains across DPI-Bypass -> Anycast -> Stealth.
 2. **Zero-VPN-IP Accelerator:** Local Encrypted DNS + NetShield + DPI-Bypass only (`~0 ms` latency overhead, 100% residential IP).
-3. **Full Anycast Privacy:** Full system tunnel through nearest Anycast edge with WFP Kill Switch, NRPT DNS Lock, IPv6 protection, and split-tunnel exclusions.
+3. **Full Anycast Privacy:** Full system tunnel through nearest Anycast edge with WFP Kill Switch (tunnel-host + system-resolver permits), IPv6 protection, split-tunnel exclusions, and an NRPT DNS lock that is applied only when custom DNS servers are set.
 
 ---
 

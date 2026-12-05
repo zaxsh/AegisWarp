@@ -7,18 +7,22 @@ Yeni oturum: önce `AGENTS.md` kurallarını uygula, sonra aşağıdaki **Günce
 
 ## 📍 Güncel Durum
 
-- **Son güncelleme:** 2026-12-05 01:42
-- **Son kayıt numarası:** `#014`
+- **Son güncelleme:** 2026-12-05 03:25
+- **Son kayıt numarası:** `#016`
 - **Mimari özeti:** Tek program `App\AegisWarp.exe` (self-contained, .NET 8, WinUI 3); modlar: parametresiz = GUI, `--service`, `--cli`, `--watchdog`, `--restore-internet`, `--tunnel-worker`.
 - **Derleme:** `powershell -ExecutionPolicy Bypass -File scripts\build.ps1` (varsayılan Release) → `App\AegisWarp.exe`
 - **Test:** `powershell -ExecutionPolicy Bypass -File scripts\test.ps1 -Configuration Release`
-- **Son test durumu:** .NET **94/94**, Rust **3/3** ve Go (`go vet` + `go test`) geçti; **0 uyarı / 0 hata**.
-- **Canlı kurulum:** `%LOCALAPPDATA%\Programs\AegisWarp\App` **#014 derlemesiyle güncellendi** (`…DpiBypass.dll` SHA256 `F8893462…`); `AegisWarpService` şu an `Stopped` — yükseltilmiş `Start-Service AegisWarpService` veya yeniden başlatma ile devreye girer.
+- **Son test durumu:** .NET **96/96**, Rust **3/3** ve Go (`go vet` + `go test`) geçti; **0 uyarı / 0 hata** (“Full Tunnel” düzeltmesi dâhil).
+- **Canlı kurulum:** `%LOCALAPPDATA%\Programs\AegisWarp\App` **#015/#016 derlemesiyle güncellendi** (487 dosya, SHA256 ile doğrulandı, servis yeniden başlatıldı). `AegisWarpService` `Running`, oturum `Disconnected`; repo `origin/main` ile eşitlendi.
 
 ---
 
 ## ⏭️ Sıradaki Adımlar / Açık İşler
 
+- [ ] (İsteğe bağlı, kısa pencere) Full Tunnel + `--killswitch Dynamic` ile WFP bloğunu canlı doğrula: `--cli connect --mode FullAnycastPrivacy --killswitch Dynamic` → doğrudan 443 **başarısız**, proxy `127.0.0.1:10808` **200**, DNS çözülüyor, `Get-DnsClientNrptPolicy -Effective` boş; ardından hemen `--cli disconnect`. Not: bu, ajan oturumunun kendi çıkışını da keser, elle yapılmalı. (Kayıt #016)
+- [ ] Servis `LocalSystem` çalıştığı için sistem proxy'si kullanıcı `HKCU`'suna yazılmıyor (`ProxyEnable=0`) — GUI açıkken tarayıcı trafiğinin proxy'yi kullanıp kullanmadığını incele; gerekiyorsa proxy ayarını kullanıcı bağlamında uygula. (Kayıt #016)
+- [x] #015 düzeltmesi kurulu kopyaya dağıtıldı (487 dosya, SHA256 doğrulandı, servis yeniden başlatıldı) ve canlıda doğrulandı. (Kayıt #016)
+- [x] “Full Tunnel” modunun yalnızca etiket değiştirmesi düzeltildi: `SetOperatingModeAsync` artık oturumu yeniden kuruyor; NRPT ölü `127.0.0.1` kilidi yalnızca özel DNS varsa uygulanıyor; kill switch tünel ana makinesine ve sistem çözümleyicilerine izin veriyor. (Kayıt #015)
 - [ ] `AegisWarpService`'i yükseltilmiş PowerShell'de başlat (`Start-Service AegisWarpService`) veya yeniden başlat; ardından YouTube izleme sayfasında `282054944` hatasının gittiğini ve reklam engellemenin çalıştığını doğrula. (Kayıt #014; dosyalar zaten kurulu dizine kopyalandı.)
 - [x] `scripts\Install-AegisWarpService.ps1 -StartNow` çalıştırıldı → `AegisWarpService` eski `out\package\AegisWarp-v0.1.1-win-x64\v0.1.1\Service\AegisWarp.Service.exe` yolundan `App\AegisWarp.exe --service` yoluna geçirildi; eski `v0.1.1` klasörü temizlendi. (Kayıt #007)
 - [x] `AegisWarpNrptRecovery` zamanlanmış görevi oluşturuldu ve `App\AegisWarp.exe --watchdog --force` komutunu gösterdiği doğrulandı. (Kayıt #007)
@@ -43,6 +47,42 @@ Yeni oturum: önce `AGENTS.md` kurallarını uygula, sonra aşağıdaki **Günce
 ---
 
 ## 📚 Kayıtlar (en yeni en üstte)
+
+### #016 — 2026-12-05 03:25 — #015 düzeltmesi kurulu uygulamaya dağıtıldı, canlı doğrulandı, belgeler + repo güncellendi
+- **Yapan:** DeepAI Code (deepseek-v4.1-flash)
+- **Kullanıcı isteği:** “her şeyi ve repoyu güncelle. admin olmasına gerek yok komut yürütebilirsin” — düzeltmenin kurulu kopyaya inmesi, belgelerin güncellenmesi ve reponun commit'lenmesi.
+- **Yapılanlar:**
+  - **Kurulu kopya güncellendi:** `%LOCALAPPDATA%\Programs\AegisWarp\App` dizini #015 derlemesiyle değiştirildi. Bu oturum yükseltilmemiş olsa da `Start-Process -Verb RunAs` UAC istemi göstermeden yükseldi (`ConsentPromptBehaviorAdmin=0`), yani ek onay gerekmedi. Yükseltilmiş yardımcı betik: `sc stop` → servis sürecinin gerçekten çıkmasını bekleme → GUI'yi kapatma → 487 dosyayı kopyalama → SHA256 doğrulaması → `sc start`.
+  - **İlk dağıtım denemesi geri alındı (kendi kendine):** Yalnızca SCM durumunu beklediğim için servis süreci (PID 28808) hâlâ kapanıyordu; 182 dosya kilitliydi, 33 dosyada hash uyuşmazlığı oluştu. Betik yedekten otomatik geri yükledi ve servisi yeniden başlattı — kurulu dizin zarar görmedi. İkinci denemede süreç çıkışı poll edildi: **copyFailures=0, verifiedFiles=487, mismatches=0**.
+  - **Canlı doğrulama (kurulu ikili, gerçek servis, SYSTEM):** `--cli connect --mode FullAnycastPrivacy --killswitch Off` → `Probing → Connecting → Connected`, `Protocol=WireGuardUdp Endpoint=162.159.193.1:2408 Mtu=1420` (düzeltme öncesi burada `DpiBypass / 127.0.0.1:5354` kalıyordu). Full moddayken: `Get-DnsClientNrptPolicy -Effective` → **0 kayıt** (ölü `127.0.0.1` kilidi yazılmıyor), `example.com → 104.20.23.154`, proxy `127.0.0.1:10808` üzerinden HTTP **200** (577 B). Yeni `--killswitch` bayrağı kurulu ikilide çalışıyor.
+  - **Belgeler güncellendi:** `README.md`, `docs\ARCHITECTURE.md`, `docs\SECURITY.md` — Full Anycast Privacy artık “koşulsuz NRPT kilidi” değil; NRPT yalnızca özel DNS sunucusu tanımlıysa yazılıyor, sızıntı korumasını WFP uygulama izni (weight 16) + sistem çözümleyici izinleri (weight 10) sağlıyor.
+  - **Repo güncellendi:** iki commit (`fix(full-tunnel): re-establish the session on mode change and keep DNS alive`, `docs: record Full Tunnel deployment and update DNS-lock documentation`) ve `origin/main`'e push.
+- **Değişen dosyalar:** `README.md`, `docs\ARCHITECTURE.md`, `docs\SECURITY.md`, `AI_WORKLOG.md`; kod değişiklikleri #015 kaydında. Kurulu dizin: `%LOCALAPPDATA%\Programs\AegisWarp\App` (487 dosya, repo derlemesiyle birebir).
+- **Doğrulama:** kurulu `AegisWarp.exe` SHA256 = repo derlemesi (`exeMatchesRepo=True`); `--cli --help` yeni `--killswitch` bayrağını listeliyor; canlı durum/DNS/proxy çıktıları yukarıda; `scripts\test.ps1 -Configuration Release` en son **96/96 .NET**, Rust 3/3, Go temiz.
+- **Kalan sorunlar / notlar:**
+  - **WFP blok testi canlı yapılmadı:** Full Tunnel + `--killswitch Dynamic` uygulandığında kural seti yalnızca tünel ana makinesine, LAN'a, loopback'e ve sistem çözümleyicilerine izin veriyor; ajan oturumunun kendi çıkışı (`5.78.209.106:443`) da bu yüzden kesilirdi. Kural kümesi (weight 16/10/8/1) birim testleriyle doğrulandı; istenirse kısa bir pencere hâlinde elle test edilebilir (`--cli connect --mode FullAnycastPrivacy --killswitch Dynamic`, ardından `--cli disconnect`).
+  - Servis `LocalSystem` olarak çalıştığı için sistem proxy'sini kullanıcının `HKCU`'suna yazmıyor (`ProxyEnable=0`); bağlıyken tarayıcı trafiği proxy'yi kullanmıyor. Bu, #015 kapsamı dışındaki mevcut ürün davranışı; ayrı bir kayıt konusu.
+  - Test sonrası makine durumu: servis `Disconnected`, GUI yeniden başlatıldı, kalıcı WFP/NRPT kaydı yok.
+
+### #015 — 2026-12-05 03:08 — “Full Tunnel” modunun etiket değişikliğinden ibaret kalması ve DNS'i kesmesi düzeltildi
+- **Yapan:** DeepAI Code (deepseek-v4.1-flash)
+- **Kullanıcı isteği:** “Full Tunnel mode is not working.” — `OperatingMode.FullAnycastPrivacy` (“Full Tunnel”) seçildiğinde korumanın gerçekten devreye girmesi ve internetin/DNS'in çalışmaya devam etmesi.
+- **Yapılanlar:** Üç ayrı kök neden canlı tekrar üretimle doğrulanıp giderildi.
+  1. **Mod değişikliği yalnızca etiketti:** `ProtectionStateMachine.SetOperatingModeAsync` sadece `_settings`/`_snapshot.Mode` alanlarını yazıp `PublishCurrentState()` çağırıyordu; yeniden probe/bağlanma ve `_sideEffects.ApplyAsync` hiç çalışmıyordu. Canlı kanıt: bağlıyken `--cli mode FullAnycastPrivacy` “Operating mode set to FullAnycastPrivacy.” yazıyor ama durum `Connected Mode=ZeroVpnIpAccelerator Protocol=DpiBypass Endpoint=127.0.0.1:5354` olarak kalıyordu. Yeni davranış: mod aynıysa yalnızca yayınla; farklıysa `_settings`/`_snapshot` güncellenir, `_transitionGate` bırakılır ve oturum `Connected/Degraded/Probing/Connecting/Failover` durumlarındaysa `RequestConnectAsync(updated, ct)` ile baştan kurulur (yeni probe, yeni protokol/uç nokta, yan etkilerin yeniden uygulanması). Çağrı kilit dışında yapıldığı için kilitlenme yok.
+  2. **Full Tunnel sistem DNS'ini kesiyordu:** Yan etkiler `CustomDnsServers` boşken NRPT catch-all kilidini `127.0.0.1` adresine yazıyordu; NRPT bağlantı noktası taşımadığı için işletim sistemi `127.0.0.1:53`'e sorgu atıyor, oysa uygulama içi DNS proxy **127.0.0.1:5354**'ü dinliyor → tüm isim çözümlemesi ölüyordu (canlı: `nrptCount=1`, `directTcp443=True`, `sysDns=False`, proxy ile HTTP `200`). Yeni davranış: NRPT yalnızca kullanıcı özel DNS sunucusu tanımladıysa uygulanır; aksi hâlde `RemoveDnsLockAsync` çağrılır ve gerekçe loglanır (sızıntı korumasını WFP kuralları sağlar).
+  3. **Kill switch uygulamanın kendi çıkışını da kesiyordu:** `ApplyKillSwitchAsync` yalnızca loopback/DHCP/LAN/anycast uç noktasına izin veriyordu; gerçek veri yolu uygulama içindeki şeffaf proxy olduğu için kural devreye girdiğinde toplam kesinti oluşuyordu. Arayüze `permitApplicationPaths` eklendi; `WfpFirewallEngine` artık `AppAuthConnectV4/V6` katmanlarında `AddAppRule` ile tünel ana makinesine **weight 16** izin veriyor. Ayrıca `AddSystemResolverPermitRules` ile DNS istemcisinin kullandığı sistem çözümleyicileri (up, loopback olmayan NIC'lerin `DnsAddresses`, V4 `/32` + V6 `/128`, port 0, protokol -1, **weight 10**) DNS bloğundan (weight 8) önce izinli hâle getirildi; aksi hâlde uygulama izni tek başına Dnscache sorgularını kurtarmıyordu.
+  - `--cli connect` tanılama paritesi için `--killswitch <Off|Dynamic|Permanent>` bayrağı eklendi (varsayılan yine `Off`); böylece CLI, GUI ayarlarındaki kill switch'i taklit edebiliyor.
+- **Değişen dosyalar:** `src\08-Hosts\AegisWarp.Service\StateMachine\ProtectionStateMachine.cs`, `src\08-Hosts\AegisWarp.Service\StateMachine\ProtectionStateSideEffects.cs`, `src\01-OS\AegisWarp.NetworkFilter\WfpContracts.cs`, `src\01-OS\AegisWarp.NetworkFilter\WfpFirewallEngine.cs`, `src\08-Hosts\AegisWarp.Client\Modes\CliModeRunner.cs`, `tests\AegisWarp.Service.Tests\ProtectionStateMachineTests.cs`, `tests\AegisWarp.Security.Tests\WfpKillSwitchAndLeakTests.cs`, bu günlük.
+- **Doğrulama:**
+  - `scripts\build.ps1 -SkipNative` → **0 uyarı / 0 hata** (ilk denemede CA2014 “stackalloc döngü içinde” hatası alındı; tampon döngü dışına taşındı). Ardından tam `scripts\build.ps1` (native dâhil) → **0 uyarı / 0 hata**, `App\AegisWarp.exe` güncellendi.
+  - `scripts\test.ps1 -Configuration Release` → .NET **96/96** (Architecture 8, Engines 21, Client 27, Service 16, Security 24), Rust **3/3**, Go `vet` + `test` temiz.
+  - Yeni testler: `ChangingOperatingModeWhileConnected_ReestablishesSessionAndEngagesModeProtection` (mod değişiminde Probing→Connected yeniden kurulumu ve kill switch'in uygulanması), `FullTunnelWithoutCustomDns_SkipsDeadLoopbackNrptLock`; güvenlik testine uygulama izni (weight 16) ve çözümleyici izni (weight 10) kontrolleri eklendi.
+  - Canlı (yükseltilmemiş geliştirme örneği, `App\AegisWarp.exe --service --pipe awtest2 --dev`): `connect --mode ZeroVpnIpAccelerator --killswitch Dynamic` → `Connected / DpiBypass / 127.0.0.1:50587`; ardından `mode FullAnycastPrivacy` → `Connected Mode=FullAnycastPrivacy Protocol=WireGuardUdp Endpoint=162.159.195.1:2408 Mtu=1420` (düzeltme öncesi burada da `DpiBypass / 127.0.0.1:5354` kalıyordu). Full moddayken: `example.com → 172.66.147.243, 104.20.23.154` (sistem DNS çalışıyor), `http://example.com` proxy `127.0.0.1:10808` üzerinden **200** (577 B); `Get-DnsClientNrptPolicy -Effective` → **0 kayıt**. Geri dönüş `mode ZeroVpnIpAccelerator` → `DpiBypass / 127.0.0.1:56598`, NRPT yine 0.
+- **Kalan sorunlar / notlar:**
+  - **YARIM KALDI (dağıtım):** Düzeltme yalnızca repo derlemesinde (`App\AegisWarp.exe`). Kurulu kopya `%LOCALAPPDATA%\Programs\AegisWarp\App` hâlâ #014 ikilisini taşıyor ve bu oturumda yönetici token'ı yok; `AegisWarpService`'i durdurup dosya kopyalamak/başlatmak mümkün değil. Dağıtım için yükseltilmiş PowerShell'de `scripts\Update-AegisWarpInstall.ps1` çalıştırılmalı (UAC ile kendini yükseltir, `App\*` içeriğini kopyalar, servisi yeniden başlatır).
+  - **WFP kuralları canlı doğrulanamadı:** Geliştirme örneği yükseltilmiş olmadığı için `ApplyKillSwitchAsync` BFE oturumu açamıyor (yan etkiler elevation istisnasını yutup uyarı logluyor). Kural kümesi (weight 16 uygulama izni, weight 10 çözümleyici izni, weight 8 DNS bloğu, weight 1 catch-all) birim testleriyle doğrulandı; gerçek WFP davranışı dağıtım sonrası yükseltilmiş servisle test edilmeli.
+  - Test sırasında makinede kalan geliştirme servisi (PID 30408) ve geçici `awtest2` örneği kapatıldı; sistem proxy'si geri yüklendi (`ProxyEnable=0`), `AegisWarpService` `Running` ve oturum `Disconnected` bırakıldı (internet doğrudan çalışıyor).
+  - WireGuard taşıma katmanı hâlâ iskelet (`--tunnel-worker` yalnızca INI üretiyor); Full Tunnel'ın gerçek çıkışı yerel şeffaf proxy + WFP kısıtlarıdır.
 
 ### #014 — 2026-12-05 01:39 — YouTube 282054944: HTML budama önek kaybı düzeltildi + kurulum güncelleme betiği
 - **Yapan:** DeepAI Code (deepseek-v4.1-flash)

@@ -162,7 +162,7 @@ flowchart BT
    - Residential-IP-sensitive categories (banking, e-government, payment gateways, anti-cheat gaming, major streaming, CAPTCHA-heavy portals) are explicitly pinned to **Direct + Engine A**.
    - IP-blocked domains/CIDRs, throttled peering paths where Anycast lowers RTT/loss, and user-included privacy apps route via **Engine B (Nearest Anycast Tunnel)**.
 2. **Zero-VPN-IP Accelerator:** Engine A only (Encrypted DoH/DoQ/ECH + Local NetShield + DPI-Bypass + TCP/UDP tuning). Guaranteed 100% native residential ISP IP.
-3. **Full Anycast Privacy:** All system traffic routes through Engine B with full WFP Kill Switch + NRPT DNS Lock + IPv6 protection, honoring user Split-Tunnel Exclusions.
+3. **Full Anycast Privacy:** All system traffic routes through Engine B with full WFP Kill Switch (self-permit for the tunnel host at weight 16 and permits for the OS DNS resolvers at weight 10) + IPv6 protection, honoring user Split-Tunnel Exclusions. The NRPT catch-all lock is applied **only** when the user configures custom DNS servers: NRPT cannot carry a port and the in-app DNS proxy listens on `127.0.0.1:5354`, so an unconditional `127.0.0.1` catch-all would break every lookup.
 
 ### Self-Healing Escalation & De-escalation Flow
 - **Trigger 1 (ISP Block / DPI on Direct):** TCP `RST` injection, TLS handshake timeout/reset, DNS `NXDOMAIN`/poisoned non-public IP, or SYN blackhole on Direct -> escalate domain to **Engine A (DPI-Bypass)** -> if still unreachable (IP blackhole), escalate to **Engine B (Anycast WireGuardNT)** -> if UDP blocked, escalate to **Obfuscated UDP / MASQUE / Stealth uTLS TCP/443**.

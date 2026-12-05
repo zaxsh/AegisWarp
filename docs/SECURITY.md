@@ -16,7 +16,7 @@
   - Dynamic Session-Scoped (`weight = 1001`, automatically dropped by Windows kernel if service process exits unexpectedly).
   - Permanent Persistent (`weight = 1000`, survives crash/reboot until explicitly cleared or restored).
   - User-Mode Split Tunnel (`weight = 10001`, driverless App/CIDR permit/block rules).
-- **DNS Leak Prevention:** Local DoH/DoQ/DoT proxy + WFP port 53 outside-DNS blocks + NRPT (`DnsPolicyConfig`) catch-all rules (`AegisWarp_CatchAll`).
+- **DNS Leak Prevention:** Local DoH/DoQ/DoT proxy + WFP port 53 outside-DNS blocks + tunnel-host application permit (`weight = 16`) + system-resolver permits (`weight = 10`). NRPT (`DnsPolicyConfig`) catch-all rules (`AegisWarp_CatchAll`) are written **only** when custom DNS servers are configured, because NRPT entries carry no port and the in-app DNS proxy listens on `127.0.0.1:5354`.
 - **Automated Crash Recovery:**
   - `AegisWarp.NrptWatchdog.exe --pid <servicePid>` waits on service termination (`taskkill /F` / crash) and immediately deletes AegisWarp NRPT rules. Zero external DLL/NuGet dependencies.
   - Boot Scheduled Task `AegisWarpNrptRecovery` executes `AegisWarp.NrptWatchdog.exe --force` at `ONSTART`.
