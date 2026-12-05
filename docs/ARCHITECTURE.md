@@ -162,7 +162,7 @@ flowchart BT
    - Residential-IP-sensitive categories (banking, e-government, payment gateways, anti-cheat gaming, major streaming, CAPTCHA-heavy portals) are explicitly pinned to **Direct + Engine A**.
    - IP-blocked domains/CIDRs, throttled peering paths where Anycast lowers RTT/loss, and user-included privacy apps route via **Engine B (Nearest Anycast Tunnel)**.
 2. **Zero-VPN-IP Accelerator:** Engine A only (Encrypted DoH/DoQ/ECH + Local NetShield + DPI-Bypass + TCP/UDP tuning). Guaranteed 100% native residential ISP IP.
-3. **Full Anycast Privacy:** All system traffic routes through Engine B with full WFP Kill Switch (self-permit for the tunnel host at weight 16 and permits for the OS DNS resolvers at weight 10) + IPv6 protection, honoring user Split-Tunnel Exclusions. The NRPT catch-all lock is applied **only** when the user configures custom DNS servers: NRPT cannot carry a port and the in-app DNS proxy listens on `127.0.0.1:5354`, so an unconditional `127.0.0.1` catch-all would break every lookup.
+3. **Full Anycast Privacy:** All system traffic routes through Engine B with full WFP Kill Switch (self-permit for the tunnel host at weight 16 and permits for the OS DNS resolvers **and** the user's custom DNS servers at weight 10) + IPv6 protection, honoring user Split-Tunnel Exclusions. The NRPT catch-all lock is applied **only** when the user configures custom DNS servers: NRPT cannot carry a port and the in-app DNS proxy listens on `127.0.0.1:5354`, so an unconditional `127.0.0.1` catch-all would break every lookup.
 
 ### Self-Healing Escalation & De-escalation Flow
 - **Trigger 1 (ISP Block / DPI on Direct):** TCP `RST` injection, TLS handshake timeout/reset, DNS `NXDOMAIN`/poisoned non-public IP, or SYN blackhole on Direct -> escalate domain to **Engine A (DPI-Bypass)** -> if still unreachable (IP blackhole), escalate to **Engine B (Anycast WireGuardNT)** -> if UDP blocked, escalate to **Obfuscated UDP / MASQUE / Stealth uTLS TCP/443**.
@@ -192,11 +192,67 @@ stateDiagram-v2
     RecoveryRequired --> Disconnected : NetworkRestored
 ```
 
+### FSM Concurrency — Monotonic Operation Version
+
+Every state-mutating operation on `ProtectionStateMachine` runs under `_transitionGate` and bumps a monotonic
+`_operationVersion` counter while holding it. An operation that must release the gate and resume later
+re-validates the counter it captured.
+
+`SetOperatingModeAsync` is the motivating case: it updates the settings/snapshot under the gate, releases the
+gate, and then re-establishes the session (a mode change swaps the whole protection path, so relabelling the
+snapshot is not enough). Between the release and the re-acquisition an intervening `RequestDisconnectAsync`
+or a newer mode switch can land. Before the guard, that stale reconnect overrode the newer request — the user
+asked to disconnect and the machine silently reconnected. Now the captured version is re-checked (together with
+the current mode) immediately before the new session starts, and a superseded request is dropped with a log
+line instead of overriding the newer operation.
+
 `ProtectionStateSideEffects` runs synchronously/deterministically on transitions to apply/tear down:
-1. `IWfpFirewallEngine` (Dynamic/Permanent Kill Switch, LAN allow, Endpoint permit).
+1. `IWfpFirewallEngine` (Dynamic/Permanent Kill Switch, LAN allow, Endpoint permit, custom-DNS resolver permits).
 2. `ISplitTunnelBackend` (App/IP/Domain exclusions or inclusions).
 3. `INrptManager` + `NrptWatchdog` (DNS lock).
 4. `INetworkInterfacePolicyLease` (IPv6 protection & Weak Host Send/Receive RAII restoration).
+
+`ApplyAsync` returns the snapshot the caller must adopt. It only differs from the input when a requested
+protection could not be enforced: when the kill switch is requested but the WFP session cannot be opened
+(missing elevation in Standalone User Mode), the returned snapshot carries
+`Status=Degraded` + `Error=FirewallApplyFailed` so the session can never report a healthy, fully
+protected `Connected` state it does not actually have.
+
+#### WFP Kill Switch Rule Ordering
+
+| Weight | Rule | Purpose |
+| ---: | --- | --- |
+| 16 | `AddAppRule` Permit — tunnel host process | The in-app privacy proxy is the only working data path, so the host process must keep its egress. |
+| 15 | Loopback / DHCP permit | Local DNS proxy + interface configuration. |
+| 14 | RFC1918 / APIPA / multicast permit (optional LAN) | LAN and broadcast traffic. |
+| 13 | Endpoint permit (anycast relay / custom endpoint) | The tunnel endpoint itself. |
+| 10 | **DNS resolver permit — TCP 53 and UDP 53** | Keeps the Windows DNS Client service (and the NRPT-directed custom resolvers) alive. Covers *both* the NIC DNS addresses and `AegisSettings.CustomDnsServers`. Omitted for IPv6 when `Ipv6LeakProtection` is on, because it would outrank the IPv6 connect block (weight 2). |
+| 8 | `BlockOutsideDnsV4` / `BlockOutsideDnsV6` — port 53, any protocol | DNS leak block. |
+| 2 | IPv6 connect/recv-accept block (when `Ipv6LeakProtection`) | IPv6 leak block. |
+| 1 | Catch-all connect block | Everything else. |
+
+Two invariants are enforced by unit tests:
+
+1. **Resolver permits are narrow.** They are `port=53` with `protocol=TCP(6)` and `protocol=UDP(17)`. A
+   port/protocol-any permit for a well-known resolver (`1.1.1.1`, `8.8.8.8`) would also allow a blocked
+   application to reach that resolver on port 443, silently bypassing the catch-all block.
+2. **IPv6 leak protection wins.** No IPv6 resolver permit is emitted while `blockIpv6Leaks` is true.
+
+#### Network-Change Re-Apply
+
+A Full Tunnel lock enumerates resolvers at apply time. Moving between networks or renewing a DHCP lease
+hands out different servers, so `FullTunnelNetworkGuard` (an `IHostedService` in the service host)
+subscribes to `NetworkChange.NetworkAddressChanged`, debounces bursts to ~2 s, and calls
+`IProtectionStateMachine.ReapplySideEffectsAsync()` while a Full Anycast Privacy session with the kill
+switch active is established. `ReapplySideEffectsAsync` re-runs the side effects under the transition gate
+without changing FSM state, and is a no-op while Disconnected/Disconnecting/RecoveryRequired.
+
+#### Permanent Filter Cleanup
+
+Permanent WFP filters are removed whenever the lock stops applying: a mode switch away from
+Full Anycast Privacy, or disabling the kill switch in that mode. Previously only the dynamic filters were
+removed on those paths, which left the permanent filters blocking every direct connection with nothing
+left enforcing them.
 
 ---
 
@@ -236,6 +292,9 @@ Engine A operates **without changing the user's residential IP**:
    - BFE service running check prior to tunnel activation.
    - Dynamic session (weight `1001`) auto-releases if `AegisWarp.Service` terminates; Permanent session (weight `1000`) persists across reboots when explicitly enabled.
    - Explicit permit rules for RFC1918 private LAN (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), loopback, DHCP, mDNS (`224.0.0.251`), active tunnel endpoint IPs, and IPv6 NDP/DHCPv6 or deterministic IPv6 leak blocking.
+   - Resolver permits are scoped to **TCP/UDP 53** and cover both NIC-assigned and user-configured custom DNS servers; the custom set is passed through `ApplyKillSwitchAsync(..., permitDnsServers, ...)` from `AegisSettings.CustomDnsServers` so an NRPT-directed custom resolver is not blacked out by the port-53 block.
+   - IPv6 resolver permits are suppressed while IPv6 leak protection is enabled.
+   - Permanent filters are torn down as soon as the Full Tunnel lock stops applying (mode switch or kill switch off).
 3. **4-Layer Crash Recovery Guarantee:**
    - **Layer 1 (In-Process RAII):** `NetworkInterfacePolicyLease` restores Weak Host Send/Receive; `ServerRoutes.json` route journal reconciles on startup/shutdown.
    - **Layer 2 (OS Kernel Auto-Cleanup):** Dynamic WFP session auto-drops filters on handle close/process death.

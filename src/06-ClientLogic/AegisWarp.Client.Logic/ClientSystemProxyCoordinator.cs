@@ -6,6 +6,15 @@ using AegisWarp.OperatingSystems.Contracts;
 
 namespace AegisWarp.Client.Logic;
 
+/// <summary>
+/// Keeps the interactive user's WinINET proxy setting in sync with the protection session.
+///
+/// The kernel service runs as <c>LocalSystem</c>, so it cannot write the browser proxy into
+/// the signed-on user's <c>HKCU\...\Internet Settings</c> hive — <c>ProxyEnable</c> stayed 0
+/// and browsers never picked up <c>127.0.0.1:<proxyPort></c>. This coordinator runs in
+/// the user-context GUI/tray process, applies the proxy when a session reports a local proxy
+/// port, and reverts it on disconnect, on service loss and on shutdown.
+/// </summary>
 public sealed class ClientSystemProxyCoordinator(
     IServiceConnectionManager connectionManager,
     IAegisLogger logger,
@@ -23,28 +32,38 @@ public sealed class ClientSystemProxyCoordinator(
             return;
         }
 
-        if (connectionManager.IsKernelServiceMode &&
-            message.Status is TunnelStatus.Connected or TunnelStatus.Degraded &&
-            message.LocalProxyPort > 0)
+        if (message.LocalProxyPort > 0 &&
+            connectionManager.IsConnectedToService &&
+            message.Status is TunnelStatus.Connected or TunnelStatus.Degraded or TunnelStatus.Failover)
         {
             int port = message.LocalProxyPort;
             _ = RunSerializedAsync(() => systemProxy.ApplyLocalProxyAsync("127.0.0.1", port));
         }
-        else if (message.Status is TunnelStatus.Disconnecting or TunnelStatus.Disconnected &&
-                 systemProxy.IsProxyActive)
+        else if (message.Status is TunnelStatus.Disconnecting or TunnelStatus.Disconnected)
         {
-            _ = RunSerializedAsync(() => systemProxy.RestoreOriginalProxyAsync());
+            _ = RunSerializedAsync(RestoreProxyAsync);
         }
     }
 
     public void Receive(ServiceConnectionStateChangedMessage message)
     {
-        if (systemProxy is null || message.IsConnected || !systemProxy.IsProxyActive)
+        if (systemProxy is null || message.IsConnected)
         {
             return;
         }
 
-        _ = RunSerializedAsync(() => systemProxy.RestoreOriginalProxyAsync());
+        // Losing the service means the local proxy is gone; revert the user's proxy immediately.
+        _ = RunSerializedAsync(RestoreProxyAsync);
+    }
+
+    private async Task RestoreProxyAsync()
+    {
+        if (systemProxy is null || !systemProxy.IsProxyActive)
+        {
+            return;
+        }
+
+        await systemProxy.RestoreOriginalProxyAsync();
     }
 
     private async Task RunSerializedAsync(Func<Task> action)
@@ -66,20 +85,21 @@ public sealed class ClientSystemProxyCoordinator(
 
     public async ValueTask DisposeAsync()
     {
-        if (systemProxy is not null && systemProxy.IsProxyActive)
+        await _gate.WaitAsync().ConfigureAwait(false);
+        try
         {
-            await _gate.WaitAsync().ConfigureAwait(false);
-            try
+            if (systemProxy is not null && systemProxy.IsProxyActive)
             {
                 await systemProxy.RestoreOriginalProxyAsync().ConfigureAwait(false);
             }
-            catch (Exception)
-            {
-            }
-            finally
-            {
-                _gate.Release();
-            }
+        }
+        catch (Exception)
+        {
+            // Shutdown must never fail on proxy cleanup.
+        }
+        finally
+        {
+            _gate.Release();
         }
         _gate.Dispose();
     }

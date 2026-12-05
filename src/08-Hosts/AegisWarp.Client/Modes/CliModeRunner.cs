@@ -1,8 +1,12 @@
 using AegisWarp.Common.Core;
+using AegisWarp.Logging;
 using AegisWarp.Native;
+using AegisWarp.OperatingSystems;
+using AegisWarp.OperatingSystems.Contracts;
 using AegisWarp.ProcessCommunication.Client;
 using AegisWarp.ProcessCommunication.Common;
 using AegisWarp.ProcessCommunication.Contracts;
+using AegisWarp.Serialization.Json;
 using Grpc.Core;
 using Microsoft.Win32;
 using ProtoBuf.Grpc;
@@ -36,36 +40,61 @@ internal static class CliModeRunner
             using var timeoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(options.TimeoutSeconds));
             await using var client = new AegisGrpcClient(pipeStore, TimeSpan.FromSeconds(options.TimeoutSeconds));
 
+            // The kernel service runs as LocalSystem and cannot write the signed-on user's
+            // HKCU WinINET proxy, so the user-context CLI applies it itself. Without this,
+            // browsers keep talking to the internet directly (ProxyEnable=0). It is reverted
+            // when the command finishes unless --keep-system-proxy was requested.
+            ISystemProxyManager? systemProxy = options.SkipSystemProxy
+                ? null
+                : new WindowsSystemProxyManager(new SystemTextJsonSerializer(), new InMemoryRingLogger(200));
+
             PeerAuthorizationFailureInfo? authFailure = null;
             client.ResponseHandler.UnauthorizedResponseReceived += (_, info) => authFailure = info;
 
             try
             {
-                return await ExecuteCommandAsync(client, options, timeoutCts.Token);
-            }
-            catch (RpcException ex) when (ex.StatusCode == StatusCode.Unauthenticated || authFailure is not null)
-            {
-                await Console.Error.WriteLineAsync("401 Unauthorized: Peer process authorization failed.");
-                if (authFailure is not null)
+                try
                 {
-                    await Console.Error.WriteLineAsync($"  ClientPath:     {authFailure.ClientProcessPath}");
-                    await Console.Error.WriteLineAsync($"  ServicePath:    {authFailure.ServiceProcessPath}");
-                    await Console.Error.WriteLineAsync($"  ClientVersion:  {authFailure.ClientVersion}");
-                    await Console.Error.WriteLineAsync($"  ServiceVersion: {authFailure.ServiceVersion}");
-                    await Console.Error.WriteLineAsync($"  ClientOutdated: {authFailure.IsClientOutdated}");
+                    return await ExecuteCommandAsync(client, options, systemProxy, timeoutCts.Token);
                 }
+                catch (RpcException ex) when (ex.StatusCode == StatusCode.Unauthenticated || authFailure is not null)
+                {
+                    await Console.Error.WriteLineAsync("401 Unauthorized: Peer process authorization failed.");
+                    if (authFailure is not null)
+                    {
+                        await Console.Error.WriteLineAsync($"  ClientPath:     {authFailure.ClientProcessPath}");
+                        await Console.Error.WriteLineAsync($"  ServicePath:    {authFailure.ServiceProcessPath}");
+                        await Console.Error.WriteLineAsync($"  ClientVersion:  {authFailure.ClientVersion}");
+                        await Console.Error.WriteLineAsync($"  ServiceVersion: {authFailure.ServiceVersion}");
+                        await Console.Error.WriteLineAsync($"  ClientOutdated: {authFailure.IsClientOutdated}");
+                    }
 
-                return 4;
+                    return 4;
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or TimeoutException or OperationCanceledException or RpcException)
+                {
+                    await Console.Error.WriteLineAsync($"Pipe connection failed: {ex.Message}");
+                    return 3;
+                }
+                catch (Exception ex)
+                {
+                    await Console.Error.WriteLineAsync($"Unexpected error: {ex}");
+                    return 1;
+                }
             }
-            catch (Exception ex) when (ex is InvalidOperationException or TimeoutException or OperationCanceledException or RpcException)
+            finally
             {
-                await Console.Error.WriteLineAsync($"Pipe connection failed: {ex.Message}");
-                return 3;
-            }
-            catch (Exception ex)
-            {
-                await Console.Error.WriteLineAsync($"Unexpected error: {ex}");
-                return 1;
+                if (systemProxy is not null && systemProxy.IsProxyActive && !options.KeepSystemProxy)
+                {
+                    try
+                    {
+                        await systemProxy.RestoreOriginalProxyAsync();
+                    }
+                    catch (Exception)
+                    {
+                        // Leaving the machine clean is best-effort; --restore-internet is the fallback.
+                    }
+                }
             }
         }
         finally
@@ -75,7 +104,7 @@ internal static class CliModeRunner
         }
     }
 
-    private static async Task<int> ExecuteCommandAsync(AegisGrpcClient client, CliOptions options, CancellationToken ct)
+    private static async Task<int> ExecuteCommandAsync(AegisGrpcClient client, CliOptions options, ISystemProxyManager? systemProxy, CancellationToken ct)
     {
         switch (options.Command)
         {
@@ -114,6 +143,7 @@ internal static class CliModeRunner
             {
                 using var streamCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 var watchReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                int localProxyPort = 0;
                 Task watchTask = Task.Run(async () =>
                 {
                     try
@@ -122,6 +152,10 @@ internal static class CliModeRunner
                         {
                             PrintState(state);
                             watchReady.TrySetResult();
+                            if (state.LocalProxyPort > 0)
+                            {
+                                localProxyPort = state.LocalProxyPort;
+                            }
                             if (state.Status == TunnelStatusIpc.Connected ||
                                 (state.Status == TunnelStatusIpc.Disconnected && state.ErrorCode != 0))
                             {
@@ -150,6 +184,13 @@ internal static class CliModeRunner
                 }, new CallOptions(cancellationToken: ct));
 
                 await watchTask;
+
+                if (systemProxy is not null && localProxyPort > 0)
+                {
+                    await systemProxy.ApplyLocalProxyAsync("127.0.0.1", localProxyPort, ct);
+                    Console.WriteLine($"SystemProxy=127.0.0.1:{localProxyPort} (user HKCU WinINET)");
+                }
+
                 return 0;
             }
 
@@ -232,6 +273,8 @@ internal static class CliModeRunner
         KillSwitchModeIpc killSwitchMode = KillSwitchModeIpc.Off;
         bool keepPermanentKs = false;
         bool removePermanentKs = true;
+        bool skipSystemProxy = false;
+        bool keepSystemProxy = false;
         int watchCount = 0;
 
         var positional = new List<string>();
@@ -299,6 +342,12 @@ internal static class CliModeRunner
                 case "--remove-permanent-ks":
                     removePermanentKs = true;
                     break;
+                case "--no-system-proxy":
+                    skipSystemProxy = true;
+                    break;
+                case "--keep-system-proxy":
+                    keepSystemProxy = true;
+                    break;
                 default:
                     if (arg.StartsWith("--", StringComparison.Ordinal))
                     {
@@ -355,6 +404,8 @@ internal static class CliModeRunner
             killSwitchMode,
             keepPermanentKs,
             removePermanentKs,
+            skipSystemProxy,
+            keepSystemProxy,
             watchCount,
             overrideDomain,
             domainOverride);
@@ -365,6 +416,8 @@ internal static class CliModeRunner
     {
         Console.WriteLine("AegisWarp --cli <command> [--pipe <name>] [--hive <hklm|hkcu>] [--timeout <sec>] [--netshield <level>] [--killswitch <Off|Dynamic|Permanent>]");
         Console.WriteLine("  status | connect | disconnect | watch | mode <Mode> | override <domain> <Override> | traffic | restore");
+        Console.WriteLine("  [--no-system-proxy] do not apply the user HKCU WinINET proxy while connected");
+        Console.WriteLine("  [--keep-system-proxy] leave the user HKCU WinINET proxy in place after the command exits");
     }
 
     private sealed record CliOptions(
@@ -378,6 +431,8 @@ internal static class CliModeRunner
         KillSwitchModeIpc KillSwitchMode,
         bool KeepPermanentKillSwitch,
         bool RemovePermanentKillSwitch,
+        bool SkipSystemProxy,
+        bool KeepSystemProxy,
         int WatchCount,
         string? OverrideDomain,
         DomainRouteOverrideIpc DomainOverride);

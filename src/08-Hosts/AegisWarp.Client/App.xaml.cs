@@ -94,6 +94,11 @@ public partial class App : Application
 
     public async Task ShutdownApplicationAsync()
     {
+        // The user-context proxy must be reverted before the process goes away, otherwise
+        // HKCU keeps pointing browsers at a 127.0.0.1 proxy port that no longer listens.
+        ClientSystemProxyCoordinator systemProxyCoordinator = Host.Services.GetRequiredService<ClientSystemProxyCoordinator>();
+        await systemProxyCoordinator.DisposeAsync();
+
         IUnsecuredWifiGuard wifiGuard = Host.Services.GetRequiredService<IUnsecuredWifiGuard>();
         await wifiGuard.StopMonitoringAsync();
 

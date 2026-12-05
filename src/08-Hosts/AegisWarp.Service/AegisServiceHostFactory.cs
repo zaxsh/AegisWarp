@@ -52,6 +52,7 @@ public sealed class ServiceModule : Module
         builder.RegisterType<ProtectionStateSideEffects>().As<IProtectionStateSideEffects>().SingleInstance();
         builder.RegisterType<ProtectionStateMachine>().As<IProtectionStateMachine>().SingleInstance();
         builder.RegisterType<ServiceControlHandler>().As<IAegisControlHandler>().SingleInstance();
+        builder.RegisterType<FullTunnelNetworkGuard>().As<IHostedService>().SingleInstance();
     }
 }
 

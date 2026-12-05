@@ -1,6 +1,7 @@
 using AegisWarp.Common.Core;
 using AegisWarp.Configurations.Contracts;
 using AegisWarp.Logging;
+using AegisWarp.Logging.Contracts;
 using AegisWarp.NetworkFilter;
 using AegisWarp.OperatingSystems.Contracts;
 using AegisWarp.ProcessCommunication.Contracts;
@@ -16,6 +17,7 @@ public sealed class ProtectionStateMachineTests
     {
         public List<string> Calls { get; } = [];
         public List<string> LastApplicationPaths { get; } = [];
+        public List<string> LastDnsServers { get; } = [];
 
         public Task ApplyKillSwitchAsync(
             KillSwitchMode mode,
@@ -24,11 +26,14 @@ public sealed class ProtectionStateMachineTests
             bool blockIpv6Leaks,
             IReadOnlyList<string> permitEndpoints,
             IReadOnlyList<string> permitApplicationPaths,
+            IReadOnlyList<string> permitDnsServers,
             CancellationToken ct = default)
         {
             Calls.Add($"ApplyKillSwitch:{mode}");
             LastApplicationPaths.Clear();
             LastApplicationPaths.AddRange(permitApplicationPaths);
+            LastDnsServers.Clear();
+            LastDnsServers.AddRange(permitDnsServers);
             return Task.CompletedTask;
         }
 
@@ -81,20 +86,89 @@ public sealed class ProtectionStateMachineTests
         }
     }
 
+    /// <summary>
+    /// Logger that parks the calling thread inside the mode-switch message, i.e. exactly in
+    /// the window where the transition gate has been released but the new session has not
+    /// been started yet. Lets a test run another operation in that window deterministically.
+    /// </summary>
+    private sealed class ModeSwitchWindowLogger : IAegisLogger
+    {
+        private readonly TaskCompletionSource _entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task Entered => _entered.Task;
+        public int BlockedCalls { get; private set; }
+
+        public void Release() => _release.TrySetResult();
+
+        public void Log(LogLevel level, string category, string message) => BlockIfModeSwitch(category, message);
+        public void Info(string category, string message) => BlockIfModeSwitch(category, message);
+        public void Warn(string category, string message) { }
+        public void Error(string category, string message, Exception? exception = null) { }
+
+        private void BlockIfModeSwitch(string category, string message)
+        {
+            if (category != "FSM" || !message.Contains("re-establishing", StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            BlockedCalls++;
+            _entered.TrySetResult();
+            _release.Task.GetAwaiter().GetResult();
+        }
+    }
+
+    private sealed class ElevationFailingFirewall : IWfpFirewallEngine
+    {
+        public int ApplyCalls { get; private set; }
+
+        public Task ApplyKillSwitchAsync(
+            KillSwitchMode mode,
+            bool allowLan,
+            bool blockOutsideDns,
+            bool blockIpv6Leaks,
+            IReadOnlyList<string> permitEndpoints,
+            IReadOnlyList<string> permitApplicationPaths,
+            IReadOnlyList<string> permitDnsServers,
+            CancellationToken ct = default)
+        {
+            ApplyCalls++;
+            throw new UnauthorizedAccessException("Access denied (0x00000005) while opening the WFP session.");
+        }
+
+        public Task RemoveDynamicFiltersAsync(CancellationToken ct = default) => Task.CompletedTask;
+        public Task RemovePermanentFiltersAsync(CancellationToken ct = default) => Task.CompletedTask;
+    }
+
     private static (ProtectionStateMachine Fsm, List<TunnelStatus> Transitions, RecordingFirewall Firewall, RecordingSplitTunnel Split, RecordingNrpt Nrpt)
-        CreateFsm(IProtectionEngineDriver? driver = null)
+        CreateFsm(IProtectionEngineDriver? driver = null, IAegisLogger? logger = null)
     {
         var firewall = new RecordingFirewall();
         var split = new RecordingSplitTunnel();
         var nrpt = new RecordingNrpt();
-        var logger = new InMemoryRingLogger();
-        var sideEffects = new ProtectionStateSideEffects(firewall, split, nrpt, logger);
+        var ringLogger = new InMemoryRingLogger();
+        var effectiveLogger = logger ?? ringLogger;
+        var sideEffects = new ProtectionStateSideEffects(firewall, split, nrpt, effectiveLogger);
         var hub = new BroadcastStreamHub<ProtectionStateIpcEntity>();
-        var fsm = new ProtectionStateMachine(driver ?? new Phase1SimulatedEngineDriver { StepDelay = TimeSpan.Zero }, sideEffects, hub, logger);
+        var fsm = new ProtectionStateMachine(driver ?? new Phase1SimulatedEngineDriver { StepDelay = TimeSpan.Zero }, sideEffects, hub, effectiveLogger);
 
         var transitions = new List<TunnelStatus>();
         fsm.StateChanged += (_, snapshot) => transitions.Add(snapshot.Status);
         return (fsm, transitions, firewall, split, nrpt);
+    }
+
+    private static ProtectionStateMachine CreateFsmWithFirewall(
+        IWfpFirewallEngine firewall,
+        IProtectionEngineDriver? driver = null,
+        IAegisLogger? logger = null)
+    {
+        var split = new RecordingSplitTunnel();
+        var nrpt = new RecordingNrpt();
+        var effectiveLogger = logger ?? new InMemoryRingLogger();
+        var sideEffects = new ProtectionStateSideEffects(firewall, split, nrpt, effectiveLogger);
+        var hub = new BroadcastStreamHub<ProtectionStateIpcEntity>();
+        return new ProtectionStateMachine(driver ?? new Phase1SimulatedEngineDriver { StepDelay = TimeSpan.Zero }, sideEffects, hub, effectiveLogger);
     }
 
     [Fact]
@@ -308,6 +382,169 @@ public sealed class ProtectionStateMachineTests
 
         Assert.Equal(TunnelStatus.Connected, fsm.CurrentSnapshot.Status);
         Assert.DoesNotContain("ApplyNrpt", nrpt.Calls);
+    }
+
+    [Fact]
+    public async Task FullTunnelWithCustomDns_PassesCustomServersToKillSwitchPermits()
+    {
+        var (fsm, _, firewall, _, _) = CreateFsm();
+        using var _ = fsm;
+
+        await fsm.RequestConnectAsync(new AegisSettings
+        {
+            Mode = OperatingMode.FullAnycastPrivacy,
+            KillSwitch = KillSwitchMode.Dynamic,
+            CustomDnsServers = ["1.1.1.1", "2606:4700:4700::1111"],
+        });
+
+        Assert.Equal(TunnelStatus.Connected, fsm.CurrentSnapshot.Status);
+        Assert.Contains("ApplyKillSwitch:Dynamic", firewall.Calls);
+        Assert.Equal(["1.1.1.1", "2606:4700:4700::1111"], firewall.LastDnsServers);
+    }
+
+    [Fact]
+    public async Task ModeSwitchAwayFromFullTunnel_ClearsStalePermanentKillSwitchFilters()
+    {
+        var (fsm, _, firewall, _, _) = CreateFsm();
+        using var _ = fsm;
+
+        await fsm.RequestConnectAsync(new AegisSettings
+        {
+            Mode = OperatingMode.FullAnycastPrivacy,
+            KillSwitch = KillSwitchMode.Permanent,
+        });
+
+        Assert.Equal(TunnelStatus.Connected, fsm.CurrentSnapshot.Status);
+        Assert.Contains("ApplyKillSwitch:Permanent", firewall.Calls);
+        firewall.Calls.Clear();
+
+        // Switching the mode (through the settings path, which keeps the session up) used to
+        // remove only the dynamic filters, so the permanent ones kept blocking every direct
+        // connection for the rest of the session.
+        await fsm.ApplySettingsAsync(new AegisSettings
+        {
+            Mode = OperatingMode.ZeroVpnIpAccelerator,
+            KillSwitch = KillSwitchMode.Permanent,
+        });
+
+        Assert.Equal(OperatingMode.ZeroVpnIpAccelerator, fsm.CurrentSnapshot.Mode);
+        Assert.Contains("RemoveDynamic", firewall.Calls);
+        Assert.Contains("RemovePermanent", firewall.Calls);
+    }
+
+    [Fact]
+    public async Task DisablingKillSwitchInFullTunnel_AlsoClearsPermanentFilters()
+    {
+        var (fsm, _, firewall, _, _) = CreateFsm();
+        using var _ = fsm;
+
+        await fsm.RequestConnectAsync(new AegisSettings
+        {
+            Mode = OperatingMode.FullAnycastPrivacy,
+            KillSwitch = KillSwitchMode.Permanent,
+        });
+
+        firewall.Calls.Clear();
+        await fsm.ApplySettingsAsync(new AegisSettings
+        {
+            Mode = OperatingMode.FullAnycastPrivacy,
+            KillSwitch = KillSwitchMode.Off,
+        });
+
+        Assert.Contains("RemoveDynamic", firewall.Calls);
+        Assert.Contains("RemovePermanent", firewall.Calls);
+    }
+
+    [Fact]
+    public async Task KillSwitchWithoutElevation_DoesNotReportAProtectedConnectedSession()
+    {
+        using var fsm = CreateFsmWithFirewall(new ElevationFailingFirewall());
+
+        await fsm.RequestConnectAsync(new AegisSettings
+        {
+            Mode = OperatingMode.FullAnycastPrivacy,
+            KillSwitch = KillSwitchMode.Dynamic,
+        });
+
+        // The silent fail-open used to leave this reporting Connected with the kill switch on.
+        Assert.Equal(TunnelStatus.Degraded, fsm.CurrentSnapshot.Status);
+        Assert.Equal(ProtectionError.FirewallApplyFailed, fsm.CurrentSnapshot.Error);
+        Assert.Contains("could not be enforced", fsm.CurrentSnapshot.ErrorMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ModeSwitchWithoutKillSwitch_StaysConnectedWhenElevationIsMissing()
+    {
+        using var fsm = CreateFsmWithFirewall(new ElevationFailingFirewall());
+
+        await fsm.RequestConnectAsync(new AegisSettings
+        {
+            Mode = OperatingMode.SmartHybrid,
+            KillSwitch = KillSwitchMode.Off,
+        });
+
+        Assert.Equal(TunnelStatus.Connected, fsm.CurrentSnapshot.Status);
+    }
+
+    [Fact]
+    public async Task DisconnectArrivingDuringModeSwitch_IsNotOverriddenByStaleReconnect()
+    {
+        var windowLogger = new ModeSwitchWindowLogger();
+        var (fsm, _, _, _, _) = CreateFsm(logger: windowLogger);
+        using var _ = fsm;
+
+        await fsm.RequestConnectAsync(new AegisSettings
+        {
+            Mode = OperatingMode.ZeroVpnIpAccelerator,
+            KillSwitch = KillSwitchMode.Dynamic,
+        });
+        Assert.Equal(TunnelStatus.Connected, fsm.CurrentSnapshot.Status);
+
+        // The state machine releases the transition gate after deciding to re-establish the
+        // session and parks inside this log call, i.e. exactly in the race window.
+        Task modeSwitch = Task.Run(() => fsm.SetOperatingModeAsync(OperatingMode.FullAnycastPrivacy));
+        await windowLogger.Entered;
+
+        await fsm.RequestDisconnectAsync();
+        windowLogger.Release();
+
+        await modeSwitch;
+
+        Assert.Equal(TunnelStatus.Disconnected, fsm.CurrentSnapshot.Status);
+        Assert.Equal(1, windowLogger.BlockedCalls);
+    }
+
+    [Fact]
+    public async Task ReapplySideEffects_RerunsProtectionForEstablishedSessions()
+    {
+        var (fsm, _, firewall, _, _) = CreateFsm();
+        using var _ = fsm;
+
+        await fsm.RequestConnectAsync(new AegisSettings
+        {
+            Mode = OperatingMode.FullAnycastPrivacy,
+            KillSwitch = KillSwitchMode.Dynamic,
+            CustomDnsServers = ["1.1.1.1"],
+        });
+
+        firewall.Calls.Clear();
+        await fsm.ReapplySideEffectsAsync();
+
+        Assert.Contains("ApplyKillSwitch:Dynamic", firewall.Calls);
+        Assert.Equal(["1.1.1.1"], firewall.LastDnsServers);
+        Assert.Equal(TunnelStatus.Connected, fsm.CurrentSnapshot.Status);
+    }
+
+    [Fact]
+    public async Task ReapplySideEffects_IsIgnoredWhileDisconnected()
+    {
+        var (fsm, _, firewall, _, _) = CreateFsm();
+        using var _ = fsm;
+
+        await fsm.ReapplySideEffectsAsync();
+
+        Assert.Empty(firewall.Calls);
+        Assert.Equal(TunnelStatus.Disconnected, fsm.CurrentSnapshot.Status);
     }
 
     private sealed class RecordingApplyDriver : IProtectionEngineDriver

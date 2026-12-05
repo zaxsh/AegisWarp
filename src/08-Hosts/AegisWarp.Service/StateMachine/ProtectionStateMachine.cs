@@ -17,6 +17,7 @@ public interface IProtectionStateMachine : IDisposable
     Task RequestDisconnectAsync(bool keepPermanentKillSwitch = false, CancellationToken ct = default);
     Task SetOperatingModeAsync(OperatingMode mode, CancellationToken ct = default);
     Task ApplySettingsAsync(AegisSettings settings, CancellationToken ct = default);
+    Task ReapplySideEffectsAsync(CancellationToken ct = default);
     Task ReportDegradedAsync(string? reason = null, CancellationToken ct = default);
     Task ReportHealthRecoveredAsync(CancellationToken ct = default);
     Task TriggerFailoverAsync(CancellationToken ct = default);
@@ -40,6 +41,13 @@ public sealed class ProtectionStateMachine : IProtectionStateMachine
     private AegisSettings _settings = new();
     private EngineProbeOutcome? _lastProbe;
     private bool _keepPermanentKillSwitch;
+
+    // Monotonic counter bumped by every state-mutating operation while the transition
+    // gate is held. An operation that releases the gate and then resumes (for example
+    // the session re-establishment after a mode switch) re-validates the counter it
+    // captured: if another operation landed in the meantime, this one is stale and must
+    // not override the newer request.
+    private long _operationVersion;
 
     public ProtectionStateMachine(
         IProtectionEngineDriver driver,
@@ -116,38 +124,56 @@ public sealed class ProtectionStateMachine : IProtectionStateMachine
         await _transitionGate.WaitAsync(ct);
         try
         {
-            if (_snapshot.Status != TunnelStatus.Disconnected)
-            {
-                await DisconnectCoreAsync(keepPermanentKillSwitch: false, ct);
-            }
-
-            _settings = settings;
-            _keepPermanentKillSwitch = false;
-            _sessionCts?.Cancel();
-            _sessionCts?.Dispose();
-            _sessionCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            sessionToken = _sessionCts.Token;
-
-            _snapshot = _snapshot with
-            {
-                Mode = settings.Mode,
-                ActiveProtocol = settings.PreferredProtocol,
-                Error = ProtectionError.None,
-                ErrorMessage = null,
-                NetworkBlocked = settings.KillSwitch == KillSwitchMode.Permanent,
-                EndpointIp = null,
-                EndpointPort = 0,
-                NegotiatedMtu = 0,
-                LocalProxyPort = 0,
-            };
-
-            await FireAndApplyAsync(ProtectionTrigger.ConnectRequested, CancellationToken.None);
+            sessionToken = await BeginConnectionCoreAsync(settings, ct);
         }
         finally
         {
             _transitionGate.Release();
         }
 
+        await RunConnectionSequenceAsync(settings, sessionToken, ct);
+    }
+
+    /// <summary>
+    /// Performs the gate-held part of a connect request. The caller must hold
+    /// <see cref="_transitionGate"/>; it returns the cancellation token that identifies
+    /// this session attempt.
+    /// </summary>
+    private async Task<CancellationToken> BeginConnectionCoreAsync(AegisSettings settings, CancellationToken ct)
+    {
+        _operationVersion++;
+
+        if (_snapshot.Status != TunnelStatus.Disconnected)
+        {
+            await DisconnectCoreAsync(keepPermanentKillSwitch: false, ct);
+        }
+
+        _settings = settings;
+        _keepPermanentKillSwitch = false;
+        _sessionCts?.Cancel();
+        _sessionCts?.Dispose();
+        _sessionCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        CancellationToken sessionToken = _sessionCts.Token;
+
+        _snapshot = _snapshot with
+        {
+            Mode = settings.Mode,
+            ActiveProtocol = settings.PreferredProtocol,
+            Error = ProtectionError.None,
+            ErrorMessage = null,
+            NetworkBlocked = settings.KillSwitch == KillSwitchMode.Permanent,
+            EndpointIp = null,
+            EndpointPort = 0,
+            NegotiatedMtu = 0,
+            LocalProxyPort = 0,
+        };
+
+        await FireAndApplyAsync(ProtectionTrigger.ConnectRequested, CancellationToken.None);
+        return sessionToken;
+    }
+
+    private async Task RunConnectionSequenceAsync(AegisSettings settings, CancellationToken sessionToken, CancellationToken ct)
+    {
         try
         {
             EngineProbeOutcome probe = await _driver.ProbeAsync(settings, sessionToken);
@@ -286,6 +312,7 @@ public sealed class ProtectionStateMachine : IProtectionStateMachine
         await _transitionGate.WaitAsync(ct);
         try
         {
+            _operationVersion++;
             await DisconnectCoreAsync(keepPermanentKillSwitch, ct);
         }
         finally
@@ -298,6 +325,7 @@ public sealed class ProtectionStateMachine : IProtectionStateMachine
     {
         AegisSettings updated;
         bool reestablish;
+        long observedVersion;
         await _transitionGate.WaitAsync(ct);
         try
         {
@@ -315,6 +343,7 @@ public sealed class ProtectionStateMachine : IProtectionStateMachine
                 or TunnelStatus.Probing
                 or TunnelStatus.Connecting
                 or TunnelStatus.Failover;
+            observedVersion = ++_operationVersion;
         }
         finally
         {
@@ -332,7 +361,60 @@ public sealed class ProtectionStateMachine : IProtectionStateMachine
         // mode's session and side effects in place, which is why "Full Tunnel"
         // appeared to do nothing. Re-establish the session with the new settings.
         _logger.Info("FSM", $"Operating mode changed to {mode}; re-establishing the protection session.");
-        await RequestConnectAsync(updated, ct);
+
+        CancellationToken sessionToken;
+        await _transitionGate.WaitAsync(CancellationToken.None);
+        try
+        {
+            // The gate was released above, so a disconnect or a newer mode switch could
+            // have landed in that window. Honouring the stale request would tear the
+            // fresh one down (or reconnect a session the user just closed), so the
+            // captured operation version is re-validated before the new session starts.
+            if (_operationVersion != observedVersion || _settings.Mode != mode || _snapshot.Mode != mode)
+            {
+                _logger.Info("FSM", $"Operating mode change to {mode} was superseded by a newer operation; skipping the session re-establishment.");
+                return;
+            }
+
+            sessionToken = await BeginConnectionCoreAsync(updated, CancellationToken.None);
+        }
+        finally
+        {
+            _transitionGate.Release();
+        }
+
+        await RunConnectionSequenceAsync(updated, sessionToken, CancellationToken.None);
+    }
+
+    /// <summary>
+    /// Re-runs the kernel side effects for the current snapshot without changing any FSM
+    /// state. Used when the environment changes underneath an established session (for
+    /// example a new network hands out different DNS servers) so the kill switch keeps
+    /// permitting the resolvers that are actually in use.
+    /// </summary>
+    public async Task ReapplySideEffectsAsync(CancellationToken ct = default)
+    {
+        await _transitionGate.WaitAsync(ct);
+        try
+        {
+            _operationVersion++;
+            await ReapplySideEffectsCoreAsync(ct);
+        }
+        finally
+        {
+            _transitionGate.Release();
+        }
+    }
+
+    private async Task ReapplySideEffectsCoreAsync(CancellationToken ct)
+    {
+        if (_snapshot.Status is TunnelStatus.Disconnected or TunnelStatus.Disconnecting or TunnelStatus.RecoveryRequired)
+        {
+            return;
+        }
+
+        _snapshot = await _sideEffects.ApplyAsync(_snapshot, _settings, _keepPermanentKillSwitch, ct);
+        PublishCurrentState();
     }
 
     public async Task ApplySettingsAsync(AegisSettings settings, CancellationToken ct = default)
@@ -341,12 +423,13 @@ public sealed class ProtectionStateMachine : IProtectionStateMachine
         await _transitionGate.WaitAsync(ct);
         try
         {
+            _operationVersion++;
             _settings = settings;
             _snapshot = _snapshot with { Mode = settings.Mode };
             await _driver.ApplySettingsAsync(settings, ct);
             if (_snapshot.Status == TunnelStatus.Connected)
             {
-                await _sideEffects.ApplyAsync(_snapshot, _settings, _keepPermanentKillSwitch, ct);
+                await ReapplySideEffectsCoreAsync(ct);
             }
 
             PublishCurrentState();
@@ -362,6 +445,7 @@ public sealed class ProtectionStateMachine : IProtectionStateMachine
         await _transitionGate.WaitAsync(ct);
         try
         {
+            _operationVersion++;
             if (_fsm.CanFire(ProtectionTrigger.RouteDegradedDetected))
             {
                 _snapshot = _snapshot with { ErrorMessage = reason };
@@ -379,6 +463,7 @@ public sealed class ProtectionStateMachine : IProtectionStateMachine
         await _transitionGate.WaitAsync(ct);
         try
         {
+            _operationVersion++;
             if (_fsm.CanFire(ProtectionTrigger.HealthRecovered))
             {
                 _snapshot = _snapshot with { Error = ProtectionError.None, ErrorMessage = null };
@@ -398,6 +483,7 @@ public sealed class ProtectionStateMachine : IProtectionStateMachine
         await _transitionGate.WaitAsync(ct);
         try
         {
+            _operationVersion++;
             if (!_fsm.CanFire(ProtectionTrigger.FailoverTriggered))
             {
                 return;
@@ -454,6 +540,7 @@ public sealed class ProtectionStateMachine : IProtectionStateMachine
         await _transitionGate.WaitAsync(ct);
         try
         {
+            _operationVersion++;
             if (_fsm.CanFire(ProtectionTrigger.StaleFirewallDetected))
             {
                 _snapshot = _snapshot with
@@ -476,6 +563,7 @@ public sealed class ProtectionStateMachine : IProtectionStateMachine
         await _transitionGate.WaitAsync(ct);
         try
         {
+            _operationVersion++;
             if (_snapshot.Status == TunnelStatus.RecoveryRequired)
             {
                 _keepPermanentKillSwitch = !removePermanentKillSwitch;
@@ -502,6 +590,7 @@ public sealed class ProtectionStateMachine : IProtectionStateMachine
         await _transitionGate.WaitAsync(ct);
         try
         {
+            _operationVersion++;
             if (!_fsm.CanFire(trigger))
             {
                 return false;
@@ -637,7 +726,11 @@ public sealed class ProtectionStateMachine : IProtectionStateMachine
     private async Task FireAndApplyAsync(ProtectionTrigger trigger, CancellationToken ct)
     {
         await _fsm.FireAsync(trigger);
-        await _sideEffects.ApplyAsync(_snapshot, _settings, _keepPermanentKillSwitch, ct);
+
+        // The side effects may downgrade the snapshot when a requested protection could
+        // not be enforced (for example the kill switch needs an elevated Kernel Service);
+        // the returned snapshot is adopted instead of silently reporting success.
+        _snapshot = await _sideEffects.ApplyAsync(_snapshot, _settings, _keepPermanentKillSwitch, ct);
         PublishCurrentState();
     }
 

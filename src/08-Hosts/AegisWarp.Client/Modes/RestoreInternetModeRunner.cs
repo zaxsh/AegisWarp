@@ -133,6 +133,19 @@ internal static class RestoreInternetModeRunner
                         inetKey.DeleteValue("ProxyServer", throwOnMissingValue: false);
                         Console.WriteLine("[Proxy] Cleared stale local system proxy (127.0.0.1).");
                     }
+
+                    // The user-context proxy owner keeps its restore backup next to the app data.
+                    // A run that applied the proxy and died before reverting leaves it behind, which
+                    // would make the next restore read a stale backup; drop it here too.
+                    string backupFile = Path.Combine(
+                        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                        "AegisWarp",
+                        "proxy_backup.json");
+                    if (File.Exists(backupFile))
+                    {
+                        File.Delete(backupFile);
+                        Console.WriteLine("[Proxy] Deleted stale user-context proxy backup.");
+                    }
                 }
                 catch (Exception ex)
                 {
