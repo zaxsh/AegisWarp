@@ -58,7 +58,7 @@ public interface ISplitTunnelBackend
 
 public interface IWfpFirewallEngine
 {
-    Task ApplyKillSwitchAsync(KillSwitchMode mode, bool allowLan, bool blockOutsideDns, bool blockIpv6Leaks, IReadOnlyList<string> permitEndpoints, CancellationToken ct = default);
+    Task ApplyKillSwitchAsync(KillSwitchMode mode, bool allowLan, bool blockOutsideDns, bool blockIpv6Leaks, IReadOnlyList<string> permitEndpoints, IReadOnlyList<string> permitApplicationPaths, CancellationToken ct = default);
     Task RemoveDynamicFiltersAsync(CancellationToken ct = default);
     Task RemovePermanentFiltersAsync(CancellationToken ct = default);
 }

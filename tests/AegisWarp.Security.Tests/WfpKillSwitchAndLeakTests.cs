@@ -135,7 +135,7 @@ public sealed class WfpKillSwitchAndLeakTests
         using var firewall = new WfpFirewallEngine(fakeNative, new FakeBfeChecker(false), new InMemoryRingLogger(50));
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            firewall.ApplyKillSwitchAsync(KillSwitchMode.Dynamic, allowLan: true, blockOutsideDns: true, blockIpv6Leaks: true, ["162.159.193.1"]));
+            firewall.ApplyKillSwitchAsync(KillSwitchMode.Dynamic, allowLan: true, blockOutsideDns: true, blockIpv6Leaks: true, ["162.159.193.1"], []));
         Assert.Empty(fakeNative.CreatedSessions);
     }
 
@@ -150,7 +150,8 @@ public sealed class WfpKillSwitchAndLeakTests
             allowLan: true,
             blockOutsideDns: true,
             blockIpv6Leaks: true,
-            ["162.159.193.1"]);
+            ["162.159.193.1"],
+            [@"C:\Program Files\AegisWarp\AegisWarp.exe"]);
 
         Assert.Single(fakeNative.CreatedSublayers);
         Assert.Equal(WfpProviderIdentifiers.DynamicSublayerWeight, fakeNative.CreatedSublayers[0].Weight);
@@ -158,6 +159,8 @@ public sealed class WfpKillSwitchAndLeakTests
         Assert.Contains(fakeNative.AddedRules, r => r.Tag == "DHCP" && r.Action == WfpAction.Permit);
         Assert.Contains(fakeNative.AddedRules, r => r.Tag == "V4:0A000000/FF000000:p0" && r.Action == WfpAction.Permit); // 10.0.0.0/8 LAN
         Assert.Contains(fakeNative.AddedRules, r => r.Tag == "V4:00000000/00000000:p53" && r.Action == WfpAction.Block); // DNS leak block
+        Assert.Contains(fakeNative.AddedRules, r => r.Tag.StartsWith("App:", StringComparison.Ordinal) && r.Action == WfpAction.Permit && r.Weight == 16); // tunnel host stays usable
+        Assert.Contains(fakeNative.AddedRules, r => r.Weight == 10 && r.Action == WfpAction.Permit); // system resolvers stay reachable
         Assert.Contains(fakeNative.AddedRules, r => r.Tag == "BlockLayer:AppAuthConnectV6" && r.Action == WfpAction.Block); // IPv6 leak block
 
         await firewall.ApplyKillSwitchAsync(
@@ -165,7 +168,8 @@ public sealed class WfpKillSwitchAndLeakTests
             allowLan: false,
             blockOutsideDns: true,
             blockIpv6Leaks: false,
-            ["162.159.193.2"]);
+            ["162.159.193.2"],
+            []);
 
         Assert.Equal(WfpProviderIdentifiers.PermanentSublayerWeight, fakeNative.CreatedSublayers[1].Weight);
         Assert.True(fakeNative.CreatedSublayers[1].Persistent);

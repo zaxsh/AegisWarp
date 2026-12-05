@@ -145,6 +145,7 @@ internal static class CliModeRunner
                         Mode = options.Mode,
                         PreferredProtocol = options.Protocol,
                         NetShieldLevel = (int)options.NetShield,
+                        KillSwitchMode = options.KillSwitchMode,
                     },
                 }, new CallOptions(cancellationToken: ct));
 
@@ -228,6 +229,7 @@ internal static class CliModeRunner
         OperatingModeIpc mode = OperatingModeIpc.SmartHybrid;
         TransportProtocolIpc protocol = TransportProtocolIpc.Auto;
         NetShieldLevel netShield = NetShieldLevel.MalwareAdsAndTrackers;
+        KillSwitchModeIpc killSwitchMode = KillSwitchModeIpc.Off;
         bool keepPermanentKs = false;
         bool removePermanentKs = true;
         int watchCount = 0;
@@ -274,6 +276,13 @@ internal static class CliModeRunner
                     if (i + 1 >= args.Length || !Enum.TryParse(args[++i], ignoreCase: true, out netShield))
                     {
                         error = "Invalid --netshield value.";
+                        return false;
+                    }
+                    break;
+                case "--killswitch":
+                    if (i + 1 >= args.Length || !Enum.TryParse(args[++i], ignoreCase: true, out killSwitchMode))
+                    {
+                        error = "Invalid --killswitch value.";
                         return false;
                     }
                     break;
@@ -343,6 +352,7 @@ internal static class CliModeRunner
             mode,
             protocol,
             netShield,
+            killSwitchMode,
             keepPermanentKs,
             removePermanentKs,
             watchCount,
@@ -353,7 +363,7 @@ internal static class CliModeRunner
 
     private static void PrintUsage()
     {
-        Console.WriteLine("AegisWarp --cli <command> [--pipe <name>] [--hive <hklm|hkcu>] [--timeout <sec>] [--netshield <level>]");
+        Console.WriteLine("AegisWarp --cli <command> [--pipe <name>] [--hive <hklm|hkcu>] [--timeout <sec>] [--netshield <level>] [--killswitch <Off|Dynamic|Permanent>]");
         Console.WriteLine("  status | connect | disconnect | watch | mode <Mode> | override <domain> <Override> | traffic | restore");
     }
 
@@ -365,6 +375,7 @@ internal static class CliModeRunner
         OperatingModeIpc Mode,
         TransportProtocolIpc Protocol,
         NetShieldLevel NetShield,
+        KillSwitchModeIpc KillSwitchMode,
         bool KeepPermanentKillSwitch,
         bool RemovePermanentKillSwitch,
         int WatchCount,

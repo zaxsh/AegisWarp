@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using AegisWarp.Common.Core;
 using AegisWarp.Logging.Contracts;
@@ -21,9 +22,11 @@ public sealed class WfpFirewallEngine(
         bool blockOutsideDns,
         bool blockIpv6Leaks,
         IReadOnlyList<string> permitEndpoints,
+        IReadOnlyList<string> permitApplicationPaths,
         CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(permitEndpoints);
+        ArgumentNullException.ThrowIfNull(permitApplicationPaths);
         ct.ThrowIfCancellationRequested();
 
         if (mode == KillSwitchMode.Off)
@@ -76,9 +79,19 @@ public sealed class WfpFirewallEngine(
                     AddEndpointPermitRule(session, providerId, sublayerId, endpoint, isPermanent);
                 }
 
-                // 4. DNS leak protection: block port 53 outside loopback/tunnel
+                // 3b. Permit the tunnel host process (local privacy proxy) so the
+                //     only data path that can reach the internet stays usable.
+                foreach (string applicationPath in permitApplicationPaths)
+                {
+                    AddApplicationPermitRule(session, providerId, sublayerId, applicationPath, isPermanent);
+                }
+
+                // 4. DNS leak protection: block port 53 outside loopback/tunnel,
+                //    but keep the system's own resolvers reachable so that name
+                //    resolution (and therefore the privacy proxy) keeps working.
                 if (blockOutsideDns)
                 {
+                    AddSystemResolverPermitRules(session, providerId, sublayerId, isPermanent);
                     AddBlockOutsideDnsRules(session, providerId, sublayerId, isPermanent);
                 }
 
@@ -98,7 +111,7 @@ public sealed class WfpFirewallEngine(
                 ThrowIfFailed(nativeClient.CommitTransaction(session), "CommitTransaction");
                 inTx = false;
 
-                logger.Info("WFP", $"Applied {mode} WFP kill switch (AllowLan={allowLan}, BlockOutsideDns={blockOutsideDns}, BlockIpv6={blockIpv6Leaks}, Endpoints={permitEndpoints.Count}).");
+                logger.Info("WFP", $"Applied {mode} WFP kill switch (AllowLan={allowLan}, BlockOutsideDns={blockOutsideDns}, BlockIpv6={blockIpv6Leaks}, Endpoints={permitEndpoints.Count}, Apps={permitApplicationPaths.Count}).");
             }
             catch
             {
@@ -202,6 +215,90 @@ public sealed class WfpFirewallEngine(
             _dynamicSessionHandle = session;
         }
         return session;
+    }
+
+    private void AddApplicationPermitRule(nint session, Guid providerId, Guid sublayerId, string applicationPath, bool isPermanent)
+    {
+        if (string.IsNullOrWhiteSpace(applicationPath) || !Path.IsPathFullyQualified(applicationPath))
+        {
+            return;
+        }
+
+        // Weight 16 sits above the DNS block (8) and the catch-all block (1):
+        // the tunnel host must keep its egress, everything else stays blocked.
+        ThrowIfFailed(nativeClient.AddAppRule(session, providerId, sublayerId, WfpLayer.AppAuthConnectV4, applicationPath, WfpAction.Permit, 16, isPermanent, out _), "PermitAppV4");
+        ThrowIfFailed(nativeClient.AddAppRule(session, providerId, sublayerId, WfpLayer.AppAuthConnectV6, applicationPath, WfpAction.Permit, 16, isPermanent, out _), "PermitAppV6");
+        logger.Info("WFP", $"Permitted tunnel host application '{applicationPath}' through the kill switch.");
+    }
+
+    private void AddSystemResolverPermitRules(nint session, Guid providerId, Guid sublayerId, bool isPermanent)
+    {
+        // Windows performs name resolution in the DNS Client service, not in the
+        // tunnel host process, so an application permit alone cannot keep DNS alive.
+        int permitted = 0;
+        Span<byte> addressBytes = stackalloc byte[16];
+        foreach (IPAddress address in EnumerateSystemResolvers())
+        {
+            if (address.AddressFamily == AddressFamily.InterNetwork)
+            {
+                byte[] octets = address.GetAddressBytes();
+                uint hostOrder = ((uint)octets[0] << 24) | ((uint)octets[1] << 16) | ((uint)octets[2] << 8) | octets[3];
+                ThrowIfFailed(nativeClient.AddIpv4CidrRule(session, providerId, sublayerId, WfpLayer.AppAuthConnectV4, hostOrder, 0xFFFFFFFFU, 0, -1, WfpAction.Permit, 10, isPermanent, out _), "PermitResolverV4");
+                permitted++;
+            }
+            else if (address.AddressFamily == AddressFamily.InterNetworkV6 && !address.IsIPv6LinkLocal)
+            {
+                addressBytes.Clear();
+                address.TryWriteBytes(addressBytes, out _);
+                ThrowIfFailed(nativeClient.AddIpv6CidrRule(session, providerId, sublayerId, WfpLayer.AppAuthConnectV6, addressBytes, 128, 0, -1, WfpAction.Permit, 10, isPermanent, out _), "PermitResolverV6");
+                permitted++;
+            }
+        }
+
+        logger.Info("WFP", $"Permitted {permitted} system DNS resolver address(es) through the kill switch.");
+    }
+
+    private static IReadOnlyList<IPAddress> EnumerateSystemResolvers()
+    {
+        NetworkInterface[] interfaces;
+        try
+        {
+            interfaces = NetworkInterface.GetAllNetworkInterfaces();
+        }
+        catch (NetworkInformationException)
+        {
+            return [];
+        }
+
+        HashSet<IPAddress> seen = [];
+        List<IPAddress> resolvers = [];
+        foreach (NetworkInterface nic in interfaces)
+        {
+            if (nic.OperationalStatus != OperationalStatus.Up || nic.NetworkInterfaceType == NetworkInterfaceType.Loopback)
+            {
+                continue;
+            }
+
+            IPAddressCollection addresses;
+            try
+            {
+                addresses = nic.GetIPProperties().DnsAddresses;
+            }
+            catch (NetworkInformationException)
+            {
+                continue;
+            }
+
+            foreach (IPAddress address in addresses)
+            {
+                if (!IPAddress.IsLoopback(address) && seen.Add(address))
+                {
+                    resolvers.Add(address);
+                }
+            }
+        }
+
+        return resolvers;
     }
 
     private void AddBlockOutsideDnsRules(nint session, Guid providerId, Guid sublayerId, bool isPermanent)

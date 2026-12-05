@@ -296,21 +296,43 @@ public sealed class ProtectionStateMachine : IProtectionStateMachine
 
     public async Task SetOperatingModeAsync(OperatingMode mode, CancellationToken ct = default)
     {
+        AegisSettings updated;
+        bool reestablish;
         await _transitionGate.WaitAsync(ct);
         try
         {
-            _settings = _settings with { Mode = mode };
-            _snapshot = _snapshot with { Mode = mode };
-            if (_snapshot.Status is TunnelStatus.Connected or TunnelStatus.Degraded)
+            if (_settings.Mode == mode && _snapshot.Mode == mode)
             {
-                await _driver.ApplySettingsAsync(_settings, ct);
+                PublishCurrentState();
+                return;
             }
-            PublishCurrentState();
+
+            updated = _settings with { Mode = mode };
+            _settings = updated;
+            _snapshot = _snapshot with { Mode = mode };
+            reestablish = _snapshot.Status is TunnelStatus.Connected
+                or TunnelStatus.Degraded
+                or TunnelStatus.Probing
+                or TunnelStatus.Connecting
+                or TunnelStatus.Failover;
         }
         finally
         {
             _transitionGate.Release();
         }
+
+        if (!reestablish)
+        {
+            PublishCurrentState();
+            return;
+        }
+
+        // A mode change swaps the whole protection path (probe targets, protocol,
+        // kill switch, DNS lock). Only relabelling the snapshot left the previous
+        // mode's session and side effects in place, which is why "Full Tunnel"
+        // appeared to do nothing. Re-establish the session with the new settings.
+        _logger.Info("FSM", $"Operating mode changed to {mode}; re-establishing the protection session.");
+        await RequestConnectAsync(updated, ct);
     }
 
     public async Task ApplySettingsAsync(AegisSettings settings, CancellationToken ct = default)

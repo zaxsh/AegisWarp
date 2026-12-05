@@ -15,6 +15,7 @@ public sealed class ProtectionStateMachineTests
     private sealed class RecordingFirewall : IWfpFirewallEngine
     {
         public List<string> Calls { get; } = [];
+        public List<string> LastApplicationPaths { get; } = [];
 
         public Task ApplyKillSwitchAsync(
             KillSwitchMode mode,
@@ -22,9 +23,12 @@ public sealed class ProtectionStateMachineTests
             bool blockOutsideDns,
             bool blockIpv6Leaks,
             IReadOnlyList<string> permitEndpoints,
+            IReadOnlyList<string> permitApplicationPaths,
             CancellationToken ct = default)
         {
             Calls.Add($"ApplyKillSwitch:{mode}");
+            LastApplicationPaths.Clear();
+            LastApplicationPaths.AddRange(permitApplicationPaths);
             return Task.CompletedTask;
         }
 
@@ -104,6 +108,7 @@ public sealed class ProtectionStateMachineTests
             Mode = OperatingMode.FullAnycastPrivacy,
             KillSwitch = KillSwitchMode.Dynamic,
             SplitTunnel = SplitTunnelMode.Exclude,
+            CustomDnsServers = ["1.1.1.1"],
         };
 
         await fsm.RequestConnectAsync(settings);
@@ -112,6 +117,7 @@ public sealed class ProtectionStateMachineTests
         Assert.Equal(TunnelStatus.Connected, fsm.CurrentSnapshot.Status);
         Assert.Equal(1420, fsm.CurrentSnapshot.NegotiatedMtu);
         Assert.Contains("ApplyKillSwitch:Dynamic", firewall.Calls);
+        Assert.NotEmpty(firewall.LastApplicationPaths);
         Assert.Contains("ApplySplit:Exclude", split.Calls);
         Assert.Contains("ApplyNrpt", nrpt.Calls);
 
@@ -259,6 +265,49 @@ public sealed class ProtectionStateMachineTests
         Assert.True(manager.TryClaim(g2));
         Assert.True(manager.TryClaim(g3)); // evicts g1
         Assert.True(manager.TryClaim(g1)); // g1 evicted, allowed again
+    }
+
+    [Fact]
+    public async Task ChangingOperatingModeWhileConnected_ReestablishesSessionAndEngagesModeProtection()
+    {
+        var (fsm, transitions, firewall, _, nrpt) = CreateFsm();
+        using var _ = fsm;
+
+        await fsm.RequestConnectAsync(new AegisSettings
+        {
+            Mode = OperatingMode.ZeroVpnIpAccelerator,
+            KillSwitch = KillSwitchMode.Dynamic,
+        });
+
+        Assert.Equal(TunnelStatus.Connected, fsm.CurrentSnapshot.Status);
+        Assert.DoesNotContain("ApplyKillSwitch:Dynamic", firewall.Calls);
+
+        transitions.Clear();
+        await fsm.SetOperatingModeAsync(OperatingMode.FullAnycastPrivacy);
+
+        Assert.Equal(OperatingMode.FullAnycastPrivacy, fsm.CurrentSnapshot.Mode);
+        Assert.Equal(OperatingMode.FullAnycastPrivacy, fsm.CurrentSettings.Mode);
+        Assert.Equal(TunnelStatus.Connected, fsm.CurrentSnapshot.Status);
+        Assert.Contains(TunnelStatus.Probing, transitions);
+        Assert.Equal(TunnelStatus.Connected, transitions[^1]);
+        Assert.Contains("ApplyKillSwitch:Dynamic", firewall.Calls);
+        Assert.DoesNotContain("ApplyNrpt", nrpt.Calls);
+    }
+
+    [Fact]
+    public async Task FullTunnelWithoutCustomDns_SkipsDeadLoopbackNrptLock()
+    {
+        var (fsm, _, _, _, nrpt) = CreateFsm();
+        using var _ = fsm;
+
+        await fsm.RequestConnectAsync(new AegisSettings
+        {
+            Mode = OperatingMode.FullAnycastPrivacy,
+            KillSwitch = KillSwitchMode.Dynamic,
+        });
+
+        Assert.Equal(TunnelStatus.Connected, fsm.CurrentSnapshot.Status);
+        Assert.DoesNotContain("ApplyNrpt", nrpt.Calls);
     }
 
     private sealed class RecordingApplyDriver : IProtectionEngineDriver
