@@ -192,6 +192,50 @@ public sealed class ClientViewModelTests
         Assert.Equal(5, sparklineCount);
     }
 
+    [Fact]
+    public void DashboardViewModel_SurfacesErrorMessageOnDisconnectAndClearsOnConnected()
+    {
+        var messenger = new WeakReferenceMessenger();
+        var sender = new EventMessageSender(messenger);
+        var logger = new InMemoryRingLogger(100);
+        var serializer = new SystemTextJsonSerializer();
+        var resolver = new SettingsConflictResolver();
+        string tempSettings = Path.Combine(Path.GetTempPath(), $"aegis_dash_err_{Guid.NewGuid():N}.json");
+        var store = new JsonSettingsStore(serializer, resolver, sender, logger, tempSettings);
+        var orchestrator = new ProtectionOrchestrator(new StubGateway(), store, logger);
+
+        using var vm = new DashboardViewModel(orchestrator, new StubConnectionManager(), new ImmediateUiDispatcher());
+        messenger.RegisterAll(vm);
+
+        sender.Send(new ProtectionStateChangedMessage(
+            TunnelStatus.Disconnected,
+            OperatingMode.FullAnycastPrivacy,
+            TransportProtocol.WireGuardUdp,
+            false,
+            null,
+            0,
+            LocalProxyPort: 0,
+            Error: ProtectionError.FirewallApplyFailed,
+            ErrorMessage: "WFP operation failed."));
+
+        Assert.Equal("WFP operation failed.", vm.LastFeedbackMessage);
+        Assert.True(vm.HasFeedback);
+
+        sender.Send(new ProtectionStateChangedMessage(
+            TunnelStatus.Connected,
+            OperatingMode.FullAnycastPrivacy,
+            TransportProtocol.WireGuardUdp,
+            false,
+            "162.159.193.1",
+            2408,
+            LocalProxyPort: 10808,
+            Error: ProtectionError.None,
+            ErrorMessage: null));
+
+        Assert.Equal(string.Empty, vm.LastFeedbackMessage);
+        Assert.False(vm.HasFeedback);
+    }
+
     private sealed class StubConnectionManager : IServiceConnectionManager
     {
         public bool IsConnectedToService => true;

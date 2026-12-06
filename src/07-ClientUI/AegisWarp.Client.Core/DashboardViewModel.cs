@@ -197,6 +197,16 @@ public sealed partial class DashboardViewModel : ViewModelBase,
 
             NotifyModePropertiesChanged();
             OnPropertyChanged(nameof(IsConnected));
+
+            if (!string.IsNullOrWhiteSpace(message.ErrorMessage)
+                && message.Status is TunnelStatus.Disconnected or TunnelStatus.Degraded or TunnelStatus.RecoveryRequired)
+            {
+                LastFeedbackMessage = message.ErrorMessage;
+            }
+            else if (message.Status == TunnelStatus.Connected && message.Error == ProtectionError.None)
+            {
+                LastFeedbackMessage = string.Empty;
+            }
         });
     }
 
@@ -326,15 +336,14 @@ public sealed partial class DashboardViewModel : ViewModelBase,
         try
         {
             await _connectionManager.EnsureConnectedAsync();
+            LastFeedbackMessage = string.Empty;
             if (IsConnected || Status is TunnelStatus.Connecting or TunnelStatus.Probing)
             {
                 await _orchestrator.DisconnectAsync();
-                LastFeedbackMessage = string.Empty;
             }
             else
             {
                 await _orchestrator.ConnectAsync();
-                LastFeedbackMessage = string.Empty;
             }
         }
         catch (Exception ex)

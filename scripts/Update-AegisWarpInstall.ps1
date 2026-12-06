@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string]$InstallDir = "",
     [switch]$SkipGuiRestart,
     [switch]$NoElevate,
@@ -171,10 +171,21 @@ if ($failed.Count -gt 0) {
     $failed | ForEach-Object { Write-Warning ("  " + $_) }
 }
 
-$hashSource = (Get-FileHash -LiteralPath (Join-Path $SourceDir "AegisWarp.Engines.DpiBypass.dll") -Algorithm SHA256).Hash
-$hashTarget = (Get-FileHash -LiteralPath (Join-Path $TargetDir "AegisWarp.Engines.DpiBypass.dll") -Algorithm SHA256).Hash
-if ($hashSource -ne $hashTarget) {
-    throw "DpiBypass DLL güncellenmedi (kaynak $hashSource, hedef $hashTarget)."
+$hashChecks = @(
+    @{ Rel = "AegisWarp.exe"; Label = "AegisWarp.exe" },
+    @{ Rel = "AegisWarp.Engines.DpiBypass.dll"; Label = "DpiBypass DLL" },
+    @{ Rel = "Resources\AegisWarp.IPFilter.dll"; Label = "IPFilter native DLL" }
+)
+$hashTarget = ""
+foreach ($chk in $hashChecks) {
+    $srcFile = Join-Path $SourceDir $chk.Rel
+    $dstFile = Join-Path $TargetDir $chk.Rel
+    $hSrc = (Get-FileHash -LiteralPath $srcFile -Algorithm SHA256).Hash
+    $hDst = (Get-FileHash -LiteralPath $dstFile -Algorithm SHA256).Hash
+    if ($hSrc -ne $hDst) {
+        throw "$($chk.Label) güncellenmedi (kaynak $hSrc, hedef $hDst)."
+    }
+    if ($chk.Rel -eq "AegisWarp.Engines.DpiBypass.dll") { $hashTarget = $hDst }
 }
 
 if ($service -and $serviceWasRunning -and -not $SkipServiceRestart) {

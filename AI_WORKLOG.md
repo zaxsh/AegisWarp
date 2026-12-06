@@ -7,14 +7,14 @@ Yeni oturum: önce `AGENTS.md` kurallarını uygula, sonra aşağıdaki **Günce
 
 ## 📍 Güncel Durum
 
-- **Son güncelleme:** 2026-12-06 03:42
-- **Son kayıt numarası:** `#018`
+- **Son güncelleme:** 2026-12-06 21:04
+- **Son kayıt numarası:** `#019`
 - **Sürüm:** `0.1.2` (`Directory.Build.props` `Version`/`AssemblyVersion`/`FileVersion`)
 - **Mimari özeti:** Tek program `App\AegisWarp.exe` (self-contained, .NET 8, WinUI 3); modlar: parametresiz = GUI, `--service`, `--cli`, `--watchdog`, `--restore-internet`, `--tunnel-worker`.
 - **Derleme:** `powershell -ExecutionPolicy Bypass -File scripts\build.ps1` (varsayılan Release) → `App\AegisWarp.exe`
 - **Test:** `powershell -ExecutionPolicy Bypass -File scripts\test.ps1 -Configuration Release`
-- **Son test durumu:** .NET **107/107** (Architecture 8, Client 21, Engines 27, Security 19, Service 32), Rust **3/3** ve Go (`go vet` + `go test`) geçti; **0 uyarı / 0 hata** (Full Tunnel kill switch düzeltmeleri dâhil).
-- **Canlı kurulum:** `%LOCALAPPDATA%\Programs\AegisWarp\App` **#018 ile 0.1.2 derlemesine yenilendi** — **487/487 dosya** SHA256 eşitlendi (`mismatched=0, missing=0`, `AegisWarp.exe` = `A96C673586F368AF…`, `FileVersion=0.1.2.0`); servis (`Running`) ve GUI/tray kurulu 0.1.2 ikilisini çalıştırıyor. Oturum `Disconnected`, HKCU proxy kapalı, AegisWarp'e ait WFP/NRPT kaydı yok.
+- **Son test durumu:** .NET **114/114** (Architecture 8, Client 22, Engines 28, Security 20, Service 36), Rust **3/3** ve Go (`go vet` + `go test`) geçti; **0 uyarı / 0 hata**.
+- **Canlı kurulum:** `%LOCALAPPDATA%\Programs\AegisWarp\App` **#019 ile güncellendi** (`AegisWarp.exe`, `AegisWarp.Engines.DpiBypass.dll` ve `Resources\AegisWarp.IPFilter.dll` SHA256 eşitlendi); servis (`Running`, PID 30192) ve GUI (`SessionId=1`, PID 23408) güncel ikiliyi çalıştırıyor. Full Tunnel (`FullAnycastPrivacy`) + `KillSwitch=Dynamic` canlı doğrulandı (`Connected`, `PROXY_HTTP=200`, `PROXY_HTTPS=200`, `DIRECT_HTTPS=000`); test sonrası oturum `Disconnected` bırakıldı.
 - **Yayın:** `v0.1.2` → `Setup.exe` (SHA256 `f03bcbd1a0ef344e…`), `Portable.zip` (`a163d04e9d9b7e9c…`), `SHA256SUMS-v0.1.2.txt`.
 
 ---
@@ -22,7 +22,7 @@ Yeni oturum: önce `AGENTS.md` kurallarını uygula, sonra aşağıdaki **Günce
 ## ⏭️ Sıradaki Adımlar / Açık İşler
 
 - [x] Servis `LocalSystem` çalıştığı için sistem proxy'si kullanıcı `HKCU`'suna yazılmıyordu (`ProxyEnable=0`): kullanıcı bağlamındaki GUI/tray istemcisi (`ClientSystemProxyCoordinator`) ve `--cli` artık `127.0.0.1:<port>` proxy'sini bağlı geçişlerde uyguluyor, `Disconnected`/servis kaybı/kapanışta geri alıyor. Canlı doğrulandı: `ProxyEnable=1 ProxyServer=127.0.0.1:10808` → bağlantı sonrası `ProxyEnable=0`. (Kayıt #017)
-- [ ] (İsteğe bağlı, kısa pencere) Full Tunnel + `--killswitch Dynamic` ile WFP bloğunu canlı doğrula: `--cli connect --mode FullAnycastPrivacy --killswitch Dynamic` → doğrudan 443 **başarısız**, proxy `127.0.0.1:10808` **200**, DNS çözülüyor, `Get-DnsClientNrptPolicy -Effective` boş; ardından hemen `--cli disconnect`. Not: bu, ajan oturumunun kendi çıkışını da keser, elle yapılmalı. Kural kümesi (weight 16 uygulama izni, weight 10 çözümleyici izni TCP/UDP 53, weight 8 DNS bloğu, weight 2 IPv6 bloğu, weight 1 catch-all) birim testleriyle doğrulandı. (Kayıt #016, #017)
+- [x] Full Tunnel + `--killswitch Dynamic` ile WFP bloğu canlı doğrulandı: `--cli connect --mode FullAnycastPrivacy --killswitch Dynamic` → `Connected` (`162.159.192.1:2408 Mtu=1420 Error=0`), doğrudan HTTPS `000` (WFP tarafından engellendi), proxy `127.0.0.1:10808` HTTP `200` ve HTTPS `200`, ardından `--cli disconnect` ile temiz kapandı. (Kayıt #019)
 - [x] #015 düzeltmesi kurulu kopyaya dağıtıldı (487 dosya, SHA256 doğrulandı, servis yeniden başlatıldı) ve canlıda doğrulandı. (Kayıt #016)
 - [x] “Full Tunnel” modunun yalnızca etiket değiştirmesi düzeltildi: `SetOperatingModeAsync` artık oturumu yeniden kuruyor; NRPT ölü `127.0.0.1` kilidi yalnızca özel DNS varsa uygulanıyor; kill switch tünel ana makinesine ve sistem çözümleyicilerine izin veriyor. (Kayıt #015)
 - [ ] `AegisWarpService`'i yükseltilmiş PowerShell'de başlat (`Start-Service AegisWarpService`) veya yeniden başlat; ardından YouTube izleme sayfasında `282054944` hatasının gittiğini ve reklam engellemenin çalıştığını doğrula. (Kayıt #014; dosyalar zaten kurulu dizine kopyalandı.)
@@ -49,6 +49,33 @@ Yeni oturum: önce `AGENTS.md` kurallarını uygula, sonra aşağıdaki **Günce
 ---
 
 ## 📚 Kayıtlar (en yeni en üstte)
+
+### #019 — 2026-12-06 21:04 — Full Tunnel (`FullAnycastPrivacy`) bağlantı kopması, native WFP BFE hataları ve taşıyıcı tünel servisi engeli giderildi
+- **Yapan:** Antigravity (Gemini 4 Carbon)
+- **Kullanıcı isteği:** "Full Tunnel connection is not working properly, it doesn't connect when clicked connect, staying disconnected." — Full Tunnel seçilip Connect'e basıldığında bağlanmayıp `Disconnected` kalma sorununun çözülmesi.
+- **Yapılanlar:**
+  1. **Native WFP (`src\09-Native\AegisWarp.IPFilter\src\ipfilter.cpp`) BFE hataları giderildi:**
+     - `DeleteSublayerFiltersInternal` içinde sıfırlanmış `FWPM_FILTER_ENUM_TEMPLATE0` (`layerKey = GUID_NULL`) kullanımı her çağrıda `FWP_E_LAYER_NOT_FOUND` (`0x80320004`) döndürüp kill switch uygulamasını kırıyordu — `FwpmFilterCreateEnumHandle0(sessionHandle, nullptr, &enumHandle)` ve sağlayıcı/alt-katman eşleşmesiyle değiştirildi.
+     - `AegisIpFilterAddIpv4CidrRule` ve `AegisIpFilterAddIpv6CidrRule` içinde `mask == 0` / `prefixLength == 0` (ör. tüm adresler için port-53 DNS engeli) iken `FWPM_CONDITION_IP_REMOTE_ADDRESS` eklenmesi `FWP_E_INVALID_NET_MASK` (`0x8032001F`) döndürüyordu — `/0` kurallarında uzak IP koşulu atlandı ve IPv6 prefix dışı bitler maskelendi.
+  2. **`WfpFirewallEngine.cs` ve aktif taşıyıcı tünel servisi izni (`ProtectionStateSideEffects.cs`):**
+     - `WfpFirewallEngine.ApplyKillSwitchAsync` içinde `blockIpv6Leaks` etkinken `PermitLoopbackV6Inbound` (`AppAuthRecvAcceptV6`, weight 15) eklendi; `RemoveDynamicFiltersAsync` işlem (transaction) ve `finally { DestroySession }` ile güvenli hâle getirildi.
+     - `ProtectionStateSideEffects.ResolveTunnelHostPaths` artık sistemde `OperationalStatus.Up` olan sanal tünel bağdaştırıcılarının (`NetworkInterfaceType.Tunnel` veya `53`) çalışan Win32 arka plan servis ikililerini (`svchost.exe` hariç) de `AppAuthConnectV4/V6` weight-16 izin listesine ekliyor; böylece sistem düzeyinde aktif bir sanal tünel etkinken `127.0.0.1:10808` gizlilik proxy'sinin trafiği de kesilmiyor.
+  3. **Durum makinesi temizliği ve UI hata görünürlüğü (`ProtectionStateMachine.cs`, `ClientLogicContracts.cs`, `ServiceConnectionManager.cs`, `DashboardViewModel.cs`):**
+     - `RunConnectionSequenceAsync` `catch (Exception ex)` bloğu artık `_driver.DisconnectAsync` çağırıp anlık görüntüyü temizliyor ve WFP/BFE hatalarını `ProtectionError.FirewallApplyFailed` olarak yayınlıyor.
+     - `ProtectionStateChangedMessage` üzerine `Error` ve `ErrorMessage` alanları eklendi; `DashboardViewModel` artık bağlantı hatası olduğunda `LastFeedbackMessage`'ı kullanıcıya gösteriyor ve `ToggleProtectionAsync` akışındaki erken temizleme ezilmesi giderildi.
+  4. **Kısıtlı ağ probe dayanıklılığı ve DPAPI kapsamı (`AnycastEndpointProber.cs`, `WarpAnonymousProvisioner.cs`, `HybridEngineDriver.cs`):**
+     - `UdpAnycastProbeTransport` TCP zaman aşımı 1200 ms'ye çekildi ve ilk TCP denemesi başarısız olunca doğrudan ICMP yoklamasına geçildi.
+     - `WarpAnonymousProvisioner` makine geneli önbellek için `DataProtectionScope.LocalMachine` kullanıyor ve `CryptographicException`/`FormatException`/`JsonException` durumunda diğer kapsamı deneyip bozuk önbellekten yeniden kayıtla kurtuluyor.
+     - `HybridEngineDriver.ProbeAsync`, `FullAnycastPrivacy` modunda ham Anycast probe başarısız olduğunda genel upstream erişilebilirlik yoklamasına (`ProbeBestUpstreamLatencyAsync`) düşüyor.
+  5. **Dağıtım ve regresyon testleri:** `scripts\Update-AegisWarpInstall.ps1` artık `AegisWarp.exe`, `AegisWarp.Engines.DpiBypass.dll` ve `Resources\AegisWarp.IPFilter.dll` hash'lerini birlikte doğruluyor; 7 yeni birim/entegrasyon testi eklendi.
+- **Değişen dosyalar:** `src\09-Native\AegisWarp.IPFilter\src\ipfilter.cpp`, `src\01-OS\AegisWarp.NetworkFilter\WfpFirewallEngine.cs`, `src\08-Hosts\AegisWarp.Service\StateMachine\ProtectionStateSideEffects.cs`, `src\08-Hosts\AegisWarp.Service\StateMachine\ProtectionStateMachine.cs`, `src\08-Hosts\AegisWarp.Service\HybridEngineDriver.cs`, `src\05-Engines\AegisWarp.Engines.Tunnel\AnycastEndpointProber.cs`, `src\05-Engines\AegisWarp.Engines.Tunnel\WarpAnonymousProvisioner.cs`, `src\06-ClientLogic\AegisWarp.Client.Logic.Contracts\ClientLogicContracts.cs`, `src\06-ClientLogic\AegisWarp.Client.Logic\ServiceConnectionManager.cs`, `src\07-ClientUI\AegisWarp.Client.Core\DashboardViewModel.cs`, `scripts\Update-AegisWarpInstall.ps1`, `tests\AegisWarp.Security.Tests\PInvokeExportVerificationTests.cs`, `tests\AegisWarp.Service.Tests\ProtectionStateMachineTests.cs`, `tests\AegisWarp.Service.Tests\TrafficAndLatencyAccountingTests.cs`, `tests\AegisWarp.Client.Tests\ClientViewModelTests.cs`, `tests\AegisWarp.Engines.Tests\EngineBTunnelAndProberTests.cs`, `AI_WORKLOG.md`.
+- **Doğrulama:**
+  - `scripts\build.ps1` (native C++/Rust + .NET Release) → **0 uyarı / 0 hata**.
+  - `scripts\test.ps1 -Configuration Release` → .NET **114/114** (Architecture 8, Client 22, Engines 28, Security 20, Service 36), Rust **3/3**, Go `go vet` + `go test` geçti.
+  - `scripts\verify-architecture.ps1` → **8/8** geçti; ardından Release derlemesi yenilendi.
+  - `scripts\Update-AegisWarpInstall.ps1` → kurulu `%LOCALAPPDATA%\Programs\AegisWarp\App` güncellendi, servis (`Running`) ve GUI yeniden başlatıldı.
+  - Canlı doğrulama: `--cli connect --mode FullAnycastPrivacy --killswitch Dynamic --keep-system-proxy` → `Probing → Connecting → Connected` (`WireGuardUdp 162.159.192.1:2408 Mtu=1420 Error=0`); `PROXY_HTTP=200`, `PROXY_HTTPS=200`, `DIRECT_HTTPS=000` (WFP sızıntı engeli aktif); ardından `--cli disconnect` → `State=Disconnected`.
+- **Kalan sorunlar / notlar:** Yok.
 
 ### #018 — 2026-12-06 03:42 — Kurulu kopya 0.1.2 ile yenilendi ve doğrulandı; `Update-AegisWarpInstall.ps1` dayanıklı hâle getirildi
 - **Yapan:** DeepAI Code (pi)

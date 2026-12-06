@@ -47,7 +47,7 @@ public sealed class UdpAnycastProbeTransport : IEndpointProbeTransport
         ArgumentNullException.ThrowIfNull(endpoint);
 
         const int attempts = 3;
-        int effectiveTimeout = Math.Clamp(timeoutMs, 250, 2000);
+        int effectiveTimeout = Math.Clamp(timeoutMs, 250, 1200);
         int probePort = ResolveTcpProbePort(endpoint);
         var rtts = new List<double>(attempts);
         int successes = 0;
@@ -74,6 +74,10 @@ public sealed class UdpAnycastProbeTransport : IEndpointProbeTransport
             catch (Exception)
             {
                 // Timeout or unreachable counted as packet loss
+                if (i == 0 && successes == 0)
+                {
+                    break;
+                }
             }
         }
 

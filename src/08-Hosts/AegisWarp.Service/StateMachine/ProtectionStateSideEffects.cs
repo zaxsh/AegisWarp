@@ -1,8 +1,11 @@
+using System.Net.NetworkInformation;
+using System.ServiceProcess;
 using AegisWarp.Common.Core;
 using AegisWarp.Configurations.Contracts;
 using AegisWarp.Logging.Contracts;
 using AegisWarp.NetworkFilter;
 using AegisWarp.OperatingSystems.Contracts;
+using Microsoft.Win32;
 
 namespace AegisWarp.Service.StateMachine;
 
@@ -198,8 +201,127 @@ public sealed class ProtectionStateSideEffects(
     {
         // The in-app privacy proxy (the only working data path) runs in this host,
         // so the kill switch has to let this executable reach the internet.
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var paths = new List<string>();
+
         string? processPath = Environment.ProcessPath;
-        return string.IsNullOrWhiteSpace(processPath) ? [] : [processPath];
+        if (!string.IsNullOrWhiteSpace(processPath) && Path.IsPathFullyQualified(processPath) && seen.Add(processPath))
+        {
+            paths.Add(processPath);
+        }
+
+        // If an external virtual tunnel adapter is already Up and carrying default routes,
+        // its background Win32 service process also needs egress permission so encapsulated
+        // proxy traffic and tunnel DNS can traverse the underlying NIC.
+        try
+        {
+            foreach (NetworkInterface nic in NetworkInterface.GetAllNetworkInterfaces())
+            {
+                if (nic.OperationalStatus != OperationalStatus.Up)
+                {
+                    continue;
+                }
+
+                if (nic.NetworkInterfaceType != NetworkInterfaceType.Tunnel && (int)nic.NetworkInterfaceType != 53)
+                {
+                    continue;
+                }
+
+                if (string.IsNullOrWhiteSpace(nic.Name))
+                {
+                    continue;
+                }
+
+                string[] candidateServices = [nic.Name, $"WireGuardTunnel${nic.Name}"];
+                foreach (string serviceName in candidateServices)
+                {
+                    try
+                    {
+                        using var sc = new ServiceController(serviceName);
+                        if (sc.Status != ServiceControllerStatus.Running)
+                        {
+                            continue;
+                        }
+
+                        using RegistryKey? svcKey = Registry.LocalMachine.OpenSubKey($@"SYSTEM\CurrentControlSet\Services\{serviceName}", writable: false);
+                        if (svcKey is null)
+                        {
+                            continue;
+                        }
+
+                        if (svcKey.GetValue("Type") is int svcType && (svcType & 0x30) == 0)
+                        {
+                            continue;
+                        }
+
+                        string? rawImagePath = svcKey.GetValue("ImagePath") as string;
+                        string? exePath = TryExtractTunnelServiceExecutable(rawImagePath);
+                        if (!string.IsNullOrWhiteSpace(exePath) && File.Exists(exePath) && seen.Add(exePath))
+                        {
+                            paths.Add(exePath);
+                        }
+                    }
+                    catch (Exception)
+                    {
+                        // Ignore inaccessible or non-existent candidate services.
+                    }
+                }
+            }
+        }
+        catch (Exception)
+        {
+            // Ignore network interface enumeration failures.
+        }
+
+        return [.. paths];
+    }
+
+    internal static string? TryExtractTunnelServiceExecutable(string? rawImagePath)
+    {
+        if (string.IsNullOrWhiteSpace(rawImagePath))
+        {
+            return null;
+        }
+
+        string expanded = Environment.ExpandEnvironmentVariables(rawImagePath.Trim());
+        string candidate;
+        if (expanded.StartsWith('"'))
+        {
+            int closingQuote = expanded.IndexOf('"', 1);
+            if (closingQuote <= 1)
+            {
+                return null;
+            }
+
+            candidate = expanded[1..closingQuote].Trim();
+        }
+        else
+        {
+            int exeIdx = expanded.IndexOf(".exe", StringComparison.OrdinalIgnoreCase);
+            if (exeIdx > 0)
+            {
+                candidate = expanded[..(exeIdx + 4)].Trim();
+            }
+            else
+            {
+                int spaceIdx = expanded.IndexOf(' ');
+                candidate = (spaceIdx > 0 ? expanded[..spaceIdx] : expanded).Trim();
+            }
+        }
+
+        if (!Path.IsPathFullyQualified(candidate))
+        {
+            return null;
+        }
+
+        string fileName = Path.GetFileName(candidate);
+        if (string.Equals(fileName, "svchost.exe", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(fileName, "AegisWarp.exe", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        return candidate;
     }
 
     private static bool IsElevationRequiredException(Exception ex)

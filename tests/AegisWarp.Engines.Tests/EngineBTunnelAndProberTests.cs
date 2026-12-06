@@ -228,6 +228,55 @@ public sealed class EngineBTunnelAndProberTests
             topFour.Select(e => e.IpAddress).ToArray());
     }
 
+    [Fact]
+    public async Task WarpAnonymousProvisioner_RecoversFromCorruptOrMismatchedDpapiCache()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), "AegisWarpTests_" + Guid.NewGuid().ToString("N"));
+        string credPath = Path.Combine(tempDir, "warp.dpapi");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            await File.WriteAllBytesAsync(credPath, [0x01, 0x02, 0x03, 0x04, 0x05]);
+
+            var handler = new MockHttpHandler(_ =>
+            {
+                const string json = """
+                {
+                  "id": "anon-device-recovered",
+                  "config": {
+                    "client_id": "AQID",
+                    "interface": { "addresses": { "v4": "172.16.0.2", "v6": "fd01:5ca1:ab1e::2" } },
+                    "peers": [
+                      {
+                        "public_key": "bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=",
+                        "endpoint": { "v4": "162.159.193.1:2408" }
+                      }
+                    ]
+                  }
+                }
+                """;
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(json, Encoding.UTF8, "application/json"),
+                };
+            });
+
+            var storage = new DpapiProtectedFileStorage(new SystemTextJsonSerializer());
+            var provisioner = new WarpAnonymousProvisioner(new X25519KeyGenerator(), storage, credPath, handler);
+
+            WarpAnonymousCredential cred = await provisioner.ProvisionOrLoadCredentialAsync();
+            Assert.Equal("anon-device-recovered", cred.DeviceId);
+            Assert.Equal("162.159.193.1", cred.EndpointHost);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+
     private sealed class StubProvisioner : IAnycastProvisioner
     {
         public Task<TunnelEndpoint> ProvisionAnonymousEndpointAsync(X25519KeyPair clientKeys, CancellationToken ct = default) =>

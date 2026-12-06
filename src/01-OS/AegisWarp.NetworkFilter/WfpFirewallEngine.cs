@@ -107,6 +107,7 @@ public sealed class WfpFirewallEngine(
                 // 5. IPv6 leak block or general catch-all block
                 if (blockIpv6Leaks)
                 {
+                    ThrowIfFailed(nativeClient.PermitLoopback(session, providerId, sublayerId, WfpLayer.AppAuthRecvAcceptV6, 15, isPermanent, out _), "PermitLoopbackV6Inbound");
                     ThrowIfFailed(nativeClient.BlockLayer(session, providerId, sublayerId, WfpLayer.AppAuthConnectV6, 2, isPermanent, out _), "BlockIpv6Outbound");
                     ThrowIfFailed(nativeClient.BlockLayer(session, providerId, sublayerId, WfpLayer.AppAuthRecvAcceptV6, 2, isPermanent, out _), "BlockIpv6Inbound");
                 }
@@ -154,9 +155,35 @@ public sealed class WfpFirewallEngine(
         {
             if (_dynamicSessionHandle != nint.Zero)
             {
-                nativeClient.DestroyProvider(_dynamicSessionHandle, WfpProviderIdentifiers.DynamicProviderId, WfpProviderIdentifiers.DynamicSublayerId);
-                nativeClient.DestroySession(_dynamicSessionHandle);
-                _dynamicSessionHandle = nint.Zero;
+                bool inTx = false;
+                try
+                {
+                    if (nativeClient.BeginTransaction(_dynamicSessionHandle) == 0)
+                    {
+                        inTx = true;
+                    }
+
+                    nativeClient.DestroyProvider(_dynamicSessionHandle, WfpProviderIdentifiers.DynamicProviderId, WfpProviderIdentifiers.DynamicSublayerId);
+
+                    if (inTx)
+                    {
+                        nativeClient.CommitTransaction(_dynamicSessionHandle);
+                        inTx = false;
+                    }
+                }
+                catch
+                {
+                    if (inTx)
+                    {
+                        nativeClient.AbortTransaction(_dynamicSessionHandle);
+                    }
+                    throw;
+                }
+                finally
+                {
+                    nativeClient.DestroySession(_dynamicSessionHandle);
+                    _dynamicSessionHandle = nint.Zero;
+                }
             }
             logger.Info("WFP", "Removed dynamic WFP kill switch filters.");
         }

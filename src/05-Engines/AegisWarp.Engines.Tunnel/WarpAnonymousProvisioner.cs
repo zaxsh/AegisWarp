@@ -35,6 +35,10 @@ public sealed class WarpAnonymousProvisioner(
             "AegisWarp",
             "warp_anonymous_device.dpapi");
 
+    private readonly DataProtectionScope _dpapiScope = credentialFilePath is null
+        ? DataProtectionScope.LocalMachine
+        : DataProtectionScope.CurrentUser;
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
@@ -67,10 +71,7 @@ public sealed class WarpAnonymousProvisioner(
         X25519KeyPair? existingKeys = null,
         CancellationToken ct = default)
     {
-        WarpAnonymousCredential? cached = await protectedStorage.ReadProtectedAsync<WarpAnonymousCredential>(
-            _credentialFilePath,
-            DataProtectionScope.CurrentUser,
-            ct);
+        WarpAnonymousCredential? cached = await TryReadCachedCredentialAsync(ct);
 
         if (cached is not null && !string.IsNullOrWhiteSpace(cached.PeerPublicKeyBase64))
         {
@@ -128,13 +129,39 @@ public sealed class WarpAnonymousProvisioner(
             EndpointPort: port,
             ProvisionedAtUtc: DateTime.UtcNow);
 
-        await protectedStorage.WriteProtectedAsync(
-            _credentialFilePath,
-            credential,
-            DataProtectionScope.CurrentUser,
-            ct);
+        try
+        {
+            await protectedStorage.WriteProtectedAsync(
+                _credentialFilePath,
+                credential,
+                _dpapiScope,
+                ct);
+        }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        {
+        }
 
         return credential;
+    }
+
+    private async Task<WarpAnonymousCredential?> TryReadCachedCredentialAsync(CancellationToken ct)
+    {
+        DataProtectionScope alternateScope = _dpapiScope == DataProtectionScope.LocalMachine
+            ? DataProtectionScope.CurrentUser
+            : DataProtectionScope.LocalMachine;
+
+        foreach (DataProtectionScope scope in new[] { _dpapiScope, alternateScope })
+        {
+            try
+            {
+                return await protectedStorage.ReadProtectedAsync<WarpAnonymousCredential>(_credentialFilePath, scope, ct);
+            }
+            catch (Exception ex) when (ex is CryptographicException or FormatException or JsonException)
+            {
+            }
+        }
+
+        return null;
     }
 
     private static (string Host, int Port) ParseEndpoint(string? raw, string fallbackHost, int fallbackPort)

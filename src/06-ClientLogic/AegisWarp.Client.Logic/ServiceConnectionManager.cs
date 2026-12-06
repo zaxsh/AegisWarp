@@ -281,7 +281,9 @@ public sealed class ServiceConnectionManager(
                     item.NetworkBlocked,
                     item.EndpointIp,
                     item.EndpointPort,
-                    item.LocalProxyPort));
+                    item.LocalProxyPort,
+                    (ProtectionError)item.ErrorCode,
+                    item.ErrorMessage));
             }
         }
         catch (OperationCanceledException)

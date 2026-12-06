@@ -13,7 +13,9 @@ public sealed record ProtectionStateChangedMessage(
     bool NetworkBlocked,
     string? EndpointIp,
     int EndpointPort,
-    int LocalProxyPort = 0);
+    int LocalProxyPort = 0,
+    ProtectionError Error = ProtectionError.None,
+    string? ErrorMessage = null);
 
 public sealed record DomainRoutedMessage(DomainRoutingDecision Decision);
 

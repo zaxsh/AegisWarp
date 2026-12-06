@@ -1,5 +1,6 @@
 using System.Net;
 using System.Runtime.InteropServices;
+using AegisWarp.NetworkFilter;
 using AegisWarp.OperatingSystems;
 using Xunit;
 
@@ -86,5 +87,51 @@ public sealed class PInvokeExportVerificationTests
         uint status = client.GetBestInterfaceIndex(destNetworkOrder, out uint ifIndex);
         Assert.Equal(0u, status);
         Assert.True(ifIndex > 0);
+    }
+
+    [Fact]
+    public void IpFilterNativeDll_AllowsZeroMaskCidrAndSublayerEnumerationWithoutBfeErrors()
+    {
+        var nativeClient = new NativeWfpClient();
+        uint openStatus = nativeClient.CreateSession(dynamicSession: true, out nint session);
+        if (openStatus == 5u) // ERROR_ACCESS_DENIED when running non-elevated
+        {
+            Assert.Equal(nint.Zero, session);
+            return;
+        }
+
+        Assert.Equal(0u, openStatus);
+        Assert.NotEqual(nint.Zero, session);
+
+        try
+        {
+            Guid testProviderId = new("4A8D9B7E-6B1C-4D25-9E4C-7C8F1A229901");
+            Guid testSublayerId = new("4A8D9B7E-6B1C-4D25-9E4C-7C8F1A229902");
+
+            uint beginStatus = nativeClient.BeginTransaction(session);
+            if (beginStatus == 5u) // ERROR_ACCESS_DENIED when running non-elevated
+            {
+                return;
+            }
+
+            Assert.Equal(0u, beginStatus);
+            try
+            {
+                Assert.Equal(0u, nativeClient.CreateProvider(session, testProviderId, "AegisWarp Test", "Test", persistent: false));
+                Assert.Equal(0u, nativeClient.CreateSublayer(session, testProviderId, testSublayerId, "AegisWarp Test Sublayer", 1001, persistent: false));
+                Assert.Equal(0u, nativeClient.DestroySublayerFilters(session, testProviderId, testSublayerId));
+                Assert.Equal(0u, nativeClient.AddIpv4CidrRule(session, testProviderId, testSublayerId, WfpLayer.AppAuthConnectV4, 0, 0, 53, -1, WfpAction.Block, 8, persistent: false, out _));
+                Span<byte> zeroV6 = stackalloc byte[16];
+                Assert.Equal(0u, nativeClient.AddIpv6CidrRule(session, testProviderId, testSublayerId, WfpLayer.AppAuthConnectV6, zeroV6, 0, 53, -1, WfpAction.Block, 8, persistent: false, out _));
+            }
+            finally
+            {
+                nativeClient.AbortTransaction(session);
+            }
+        }
+        finally
+        {
+            nativeClient.DestroySession(session);
+        }
     }
 }

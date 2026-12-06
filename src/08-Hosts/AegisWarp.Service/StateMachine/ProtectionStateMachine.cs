@@ -289,10 +289,27 @@ public sealed class ProtectionStateMachine : IProtectionStateMachine
             {
                 if (_snapshot.Status != TunnelStatus.Disconnected)
                 {
+                    try
+                    {
+                        await _driver.DisconnectAsync(CancellationToken.None);
+                    }
+                    catch
+                    {
+                    }
+
+                    ProtectionError errorKind = ex.Message.Contains("WFP", StringComparison.OrdinalIgnoreCase)
+                        || ex.Message.Contains("BFE", StringComparison.OrdinalIgnoreCase)
+                        ? ProtectionError.FirewallApplyFailed
+                        : ProtectionError.Unknown;
+
                     _snapshot = _snapshot with
                     {
-                        Error = ProtectionError.Unknown,
+                        Error = errorKind,
                         ErrorMessage = ex.Message,
+                        EndpointIp = null,
+                        EndpointPort = 0,
+                        NegotiatedMtu = 0,
+                        LocalProxyPort = 0,
                     };
                     if (_fsm.CanFire(ProtectionTrigger.ConnectionError))
                     {

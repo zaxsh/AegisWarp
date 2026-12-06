@@ -191,6 +191,79 @@ public sealed class TrafficAndLatencyAccountingTests
         Assert.Equal(0UL, afterDisconnect.BytesUploaded);
     }
 
+    [Theory]
+    [InlineData(true, true, ProtectionError.None)]
+    [InlineData(false, false, ProtectionError.EndpointProbeFailed)]
+    public async Task HybridEngineDriver_FullTunnelProbe_FallsBackToUpstreamReachability(
+        bool upstreamReachable,
+        bool expectedSuccess,
+        ProtectionError expectedError)
+    {
+        var logger = new InMemoryRingLogger(100);
+        var prober = new FixedProber(upstreamReachable);
+        var netShield = new RadixNetShieldFilterEngine();
+        var dnsResolver = new EncryptedDnsResolver(new StubDnsWireTransport());
+        var dnsProxy = new LocalDnsProxyServer(dnsResolver, logger, netShield);
+        var smartProxy = new TransparentDpiBypassProxy(logger, dnsResolver, netShield, smartRouter: null, caManager: null);
+        var tunnelOrchestrator = new FailedHandshakeTunnelOrchestrator();
+        var blocklistUpdater = new NetShieldBlocklistUpdater(netShield, logger, Path.Combine(Path.GetTempPath(), $"aegis_bl_{Guid.NewGuid():N}"), enableRemoteDownload: false);
+
+        await using var driver = new HybridEngineDriver(
+            smartProxy,
+            dnsProxy,
+            tunnelOrchestrator,
+            prober,
+            new StubSystemProxyManager(),
+            netShield,
+            blocklistUpdater,
+            new DefaultAegisConfiguration(),
+            new PassThroughMapper(),
+            new BroadcastStreamHub<EndpointProbeSummaryIpcEntity>(),
+            new BroadcastStreamHub<DomainRouteEventIpcEntity>(),
+            new BroadcastStreamHub<NetShieldStatsIpcEntity>(),
+            new BroadcastStreamHub<TelemetryMetricsIpcEntity>(),
+            logger);
+
+        StateMachine.EngineProbeOutcome outcome = await driver.ProbeAsync(
+            new AegisSettings { Mode = OperatingMode.FullAnycastPrivacy },
+            CancellationToken.None);
+
+        Assert.Equal(expectedSuccess, outcome.Succeeded);
+        Assert.Equal(expectedError, outcome.Error);
+    }
+
+    private sealed class FixedProber(bool handshakeSucceeded) : IAnycastEndpointProber
+    {
+        public Task<IReadOnlyList<EndpointProbeResult>> ProbeAsync(IReadOnlyList<TunnelEndpoint> candidates, CancellationToken ct = default)
+        {
+            IReadOnlyList<EndpointProbeResult> results = candidates
+                .Select(c => new EndpointProbeResult(
+                    c,
+                    RttMs: handshakeSucceeded ? 18.0 : 0.0,
+                    JitterMs: 1.0,
+                    PacketLossPercent: handshakeSucceeded ? 0.0 : 100.0,
+                    HandshakeSucceeded: handshakeSucceeded,
+                    CompositeScore: handshakeSucceeded ? 20.0 : 10_000.0))
+                .ToList();
+            return Task.FromResult(results);
+        }
+    }
+
+    private sealed class FailedHandshakeTunnelOrchestrator : ITunnelOrchestrator
+    {
+        public Task<EndpointProbeResult> ConnectAsync(AegisSettings settings, CancellationToken ct = default) =>
+            Task.FromResult(new EndpointProbeResult(
+                new TunnelEndpoint("162.159.193.1", 2408, TransportProtocol.WireGuardUdp),
+                RttMs: 1200.0,
+                JitterMs: 1200.0,
+                PacketLossPercent: 100.0,
+                HandshakeSucceeded: false,
+                CompositeScore: 16200.0));
+
+        public Task DisconnectAsync(CancellationToken ct = default) => Task.CompletedTask;
+        public Task<NetworkTraffic> GetTrafficAsync(CancellationToken ct = default) => Task.FromResult(new NetworkTraffic(0, 0, DateTime.UtcNow));
+    }
+
     private sealed class RecordingProber : IAnycastEndpointProber
     {
         public List<IReadOnlyList<TunnelEndpoint>> ProbedBatches { get; } = [];

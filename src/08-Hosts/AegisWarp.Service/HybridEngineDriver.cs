@@ -415,6 +415,35 @@ public sealed class HybridEngineDriver : IProtectionEngineDriver, IAsyncDisposab
 
             return new EngineProbeOutcome(true, "127.0.0.1", _dnsProxy.BoundPort, TransportProtocol.DpiBypass);
         }
+        else if (settings.Mode == OperatingMode.FullAnycastPrivacy)
+        {
+            EndpointProbeResult fallbackBest = await ProbeBestUpstreamLatencyAsync(settings, ct);
+            if (fallbackBest.HandshakeSucceeded && fallbackBest.RttMs > 0)
+            {
+                _lastProbeResult = fallbackBest;
+                _latencyProbeEndpoint = fallbackBest.Endpoint;
+                _lastProbeRefreshUtc = DateTime.UtcNow;
+                PublishProbe(fallbackBest);
+
+                return new EngineProbeOutcome(
+                    Succeeded: true,
+                    EndpointIp: tunnelResult.Endpoint.IpAddress,
+                    EndpointPort: tunnelResult.Endpoint.Port,
+                    SelectedProtocol: tunnelResult.Endpoint.Protocol);
+            }
+
+            _latencyProbeEndpoint = tunnelResult.Endpoint;
+            _lastProbeRefreshUtc = DateTime.UtcNow;
+            PublishProbe(tunnelResult);
+
+            return new EngineProbeOutcome(
+                Succeeded: false,
+                EndpointIp: tunnelResult.Endpoint.IpAddress,
+                EndpointPort: tunnelResult.Endpoint.Port,
+                SelectedProtocol: tunnelResult.Endpoint.Protocol,
+                Error: ProtectionError.EndpointProbeFailed,
+                ErrorMessage: "No reachable Anycast or upstream endpoint responded to probe.");
+        }
         else
         {
             _latencyProbeEndpoint = tunnelResult.Endpoint;

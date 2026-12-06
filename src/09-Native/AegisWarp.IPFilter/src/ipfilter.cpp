@@ -1,5 +1,6 @@
 #include "aegis_ipfilter.h"
 
+#include <cstring>
 #include <fwpmu.h>
 #include <rpc.h>
 #include <vector>
@@ -126,13 +127,8 @@ namespace
             return ERROR_INVALID_PARAMETER;
         }
 
-        FWPM_FILTER_ENUM_TEMPLATE0 enumTemplate{};
-        enumTemplate.providerKey = const_cast<GUID*>(providerId);
-        enumTemplate.enumType = FWP_FILTER_ENUM_OVERLAPPING;
-        enumTemplate.actionMask = 0xFFFFFFFF;
-
         HANDLE enumHandle = nullptr;
-        DWORD status = FwpmFilterCreateEnumHandle0(sessionHandle, &enumTemplate, &enumHandle);
+        DWORD status = FwpmFilterCreateEnumHandle0(sessionHandle, nullptr, &enumHandle);
         if (status != ERROR_SUCCESS)
         {
             return status;
@@ -143,7 +139,7 @@ namespace
         {
             FWPM_FILTER0** entries = nullptr;
             uint32_t returned = 0;
-            status = FwpmFilterEnum0(sessionHandle, enumHandle, 128, &entries, &returned);
+            status = FwpmFilterEnum0(sessionHandle, enumHandle, 256, &entries, &returned);
             if (status != ERROR_SUCCESS)
             {
                 break;
@@ -159,14 +155,16 @@ namespace
 
             for (uint32_t i = 0; i < returned; ++i)
             {
-                if (entries[i] != nullptr && IsEqualGUID(entries[i]->subLayerKey, *sublayerId))
+                if (entries[i] != nullptr
+                    && IsEqualGUID(entries[i]->subLayerKey, *sublayerId)
+                    && (providerId == nullptr || (entries[i]->providerKey != nullptr && IsEqualGUID(*entries[i]->providerKey, *providerId))))
                 {
                     idsToDelete.push_back(entries[i]->filterId);
                 }
             }
 
             FwpmFreeMemory0(reinterpret_cast<void**>(&entries));
-            if (returned < 128)
+            if (returned < 256)
             {
                 break;
             }
@@ -530,17 +528,20 @@ extern "C"
         uint64_t* filterIdOut)
     {
         FWP_V4_ADDR_AND_MASK addrMask{};
-        addrMask.addr = addressHostOrder;
+        addrMask.addr = addressHostOrder & maskHostOrder;
         addrMask.mask = maskHostOrder;
 
         FWPM_FILTER_CONDITION0 conditions[3]{};
         uint32_t numConditions = 0;
 
-        conditions[numConditions].fieldKey = FWPM_CONDITION_IP_REMOTE_ADDRESS;
-        conditions[numConditions].matchType = FWP_MATCH_EQUAL;
-        conditions[numConditions].conditionValue.type = FWP_V4_ADDR_MASK;
-        conditions[numConditions].conditionValue.v4AddrMask = &addrMask;
-        ++numConditions;
+        if (maskHostOrder != 0)
+        {
+            conditions[numConditions].fieldKey = FWPM_CONDITION_IP_REMOTE_ADDRESS;
+            conditions[numConditions].matchType = FWP_MATCH_EQUAL;
+            conditions[numConditions].conditionValue.type = FWP_V4_ADDR_MASK;
+            conditions[numConditions].conditionValue.v4AddrMask = &addrMask;
+            ++numConditions;
+        }
 
         if (protocol >= 0 && protocol <= 255)
         {
@@ -569,7 +570,7 @@ extern "C"
             action,
             weight,
             persistent,
-            conditions,
+            numConditions > 0 ? conditions : nullptr,
             numConditions,
             filterIdOut);
     }
@@ -594,17 +595,40 @@ extern "C"
         }
 
         FWP_V6_ADDR_AND_MASK addrMask{};
-        memcpy(addrMask.addr, addressBytes16, 16);
-        addrMask.prefixLength = prefixLength;
+        if (prefixLength > 0)
+        {
+            std::memcpy(addrMask.addr, addressBytes16, 16);
+            const uint8_t fullBytes = prefixLength / 8;
+            const uint8_t remBits = prefixLength % 8;
+            if (fullBytes < 16)
+            {
+                if (remBits > 0)
+                {
+                    addrMask.addr[fullBytes] &= static_cast<uint8_t>(0xFFu << (8 - remBits));
+                    if (fullBytes + 1 < 16)
+                    {
+                        std::memset(addrMask.addr + fullBytes + 1, 0, 16 - (fullBytes + 1));
+                    }
+                }
+                else
+                {
+                    std::memset(addrMask.addr + fullBytes, 0, 16 - fullBytes);
+                }
+            }
+            addrMask.prefixLength = prefixLength;
+        }
 
         FWPM_FILTER_CONDITION0 conditions[3]{};
         uint32_t numConditions = 0;
 
-        conditions[numConditions].fieldKey = FWPM_CONDITION_IP_REMOTE_ADDRESS;
-        conditions[numConditions].matchType = FWP_MATCH_EQUAL;
-        conditions[numConditions].conditionValue.type = FWP_V6_ADDR_MASK;
-        conditions[numConditions].conditionValue.v6AddrMask = &addrMask;
-        ++numConditions;
+        if (prefixLength > 0)
+        {
+            conditions[numConditions].fieldKey = FWPM_CONDITION_IP_REMOTE_ADDRESS;
+            conditions[numConditions].matchType = FWP_MATCH_EQUAL;
+            conditions[numConditions].conditionValue.type = FWP_V6_ADDR_MASK;
+            conditions[numConditions].conditionValue.v6AddrMask = &addrMask;
+            ++numConditions;
+        }
 
         if (protocol >= 0 && protocol <= 255)
         {
@@ -633,7 +657,7 @@ extern "C"
             action,
             weight,
             persistent,
-            conditions,
+            numConditions > 0 ? conditions : nullptr,
             numConditions,
             filterIdOut);
     }

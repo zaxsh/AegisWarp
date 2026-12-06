@@ -571,6 +571,79 @@ public sealed class ProtectionStateMachineTests
         public NetworkTraffic GetCurrentTraffic() => new(0, 0, DateTime.UtcNow);
     }
 
+    private sealed class NonElevationWfpFailingFirewall : IWfpFirewallEngine
+    {
+        public Task ApplyKillSwitchAsync(
+            KillSwitchMode mode,
+            bool allowLan,
+            bool blockOutsideDns,
+            bool blockIpv6Leaks,
+            IReadOnlyList<string> permitEndpoints,
+            IReadOnlyList<string> permitApplicationPaths,
+            IReadOnlyList<string> permitDnsServers,
+            CancellationToken ct = default)
+            => throw new InvalidOperationException("WFP operation 'DestroySublayerFilters' failed with Win32 status 0x80320004.");
+
+        public Task RemoveDynamicFiltersAsync(CancellationToken ct = default) => Task.CompletedTask;
+        public Task RemovePermanentFiltersAsync(CancellationToken ct = default) => Task.CompletedTask;
+    }
+
+    private sealed class TrackingDisconnectDriver : IProtectionEngineDriver
+    {
+        public int DisconnectCalls { get; private set; }
+
+        public Task<EngineProbeOutcome> ProbeAsync(AegisSettings settings, CancellationToken ct)
+            => Task.FromResult(new EngineProbeOutcome(true, "162.159.193.1", 2408, TransportProtocol.WireGuardUdp));
+
+        public Task<EngineConnectOutcome> ConnectAsync(AegisSettings settings, EngineProbeOutcome probe, CancellationToken ct)
+            => Task.FromResult(new EngineConnectOutcome(true, false, TransportProtocol.WireGuardUdp, 1420, LocalProxyPort: 10808));
+
+        public Task<EngineConnectOutcome> FailoverAsync(AegisSettings settings, EngineProbeOutcome probe, CancellationToken ct)
+            => Task.FromResult(new EngineConnectOutcome(true, false, TransportProtocol.StealthTls, 1280));
+
+        public Task ApplySettingsAsync(AegisSettings settings, CancellationToken ct) => Task.CompletedTask;
+
+        public Task DisconnectAsync(CancellationToken ct)
+        {
+            DisconnectCalls++;
+            return Task.CompletedTask;
+        }
+
+        public NetworkTraffic GetCurrentTraffic() => new(0, 0, DateTime.UtcNow);
+    }
+
+    [Fact]
+    public async Task NonElevationWfpFailureDuringConnect_CleansUpDriverAndReportsFirewallError()
+    {
+        var driver = new TrackingDisconnectDriver();
+        using var fsm = CreateFsmWithFirewall(new NonElevationWfpFailingFirewall(), driver);
+
+        await fsm.RequestConnectAsync(new AegisSettings
+        {
+            Mode = OperatingMode.FullAnycastPrivacy,
+            KillSwitch = KillSwitchMode.Dynamic,
+        });
+
+        Assert.Equal(TunnelStatus.Disconnected, fsm.CurrentSnapshot.Status);
+        Assert.Equal(ProtectionError.FirewallApplyFailed, fsm.CurrentSnapshot.Error);
+        Assert.Contains("0x80320004", fsm.CurrentSnapshot.ErrorMessage, StringComparison.Ordinal);
+        Assert.Equal(1, driver.DisconnectCalls);
+    }
+
+    [Fact]
+    public void TryExtractTunnelServiceExecutable_ParsesQuotedAndUnquotedPathsAndRejectsSvchost()
+    {
+        Assert.Equal(
+            @"C:\Program Files\Carrier\carrier-svc.exe",
+            ProtectionStateSideEffects.TryExtractTunnelServiceExecutable("\"C:\\Program Files\\Carrier\\carrier-svc.exe\" --daemon"));
+        Assert.Equal(
+            @"C:\Program Files\Carrier\carrier-svc.exe",
+            ProtectionStateSideEffects.TryExtractTunnelServiceExecutable(@"C:\Program Files\Carrier\carrier-svc.exe -k run"));
+        Assert.Null(ProtectionStateSideEffects.TryExtractTunnelServiceExecutable(@"C:\Windows\System32\svchost.exe -k netsvcs"));
+        Assert.Null(ProtectionStateSideEffects.TryExtractTunnelServiceExecutable(""));
+        Assert.Null(ProtectionStateSideEffects.TryExtractTunnelServiceExecutable("relative\\service.exe"));
+    }
+
     [Fact]
     public async Task ApplySettingsAsync_PropagatesUpdatedNetShieldSettingsToDriver()
     {
