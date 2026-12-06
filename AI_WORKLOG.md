@@ -7,14 +7,14 @@ Yeni oturum: önce `AGENTS.md` kurallarını uygula, sonra aşağıdaki **Günce
 
 ## 📍 Güncel Durum
 
-- **Son güncelleme:** 2026-12-06 02:56
-- **Son kayıt numarası:** `#017`
+- **Son güncelleme:** 2026-12-06 03:42
+- **Son kayıt numarası:** `#018`
 - **Sürüm:** `0.1.2` (`Directory.Build.props` `Version`/`AssemblyVersion`/`FileVersion`)
 - **Mimari özeti:** Tek program `App\AegisWarp.exe` (self-contained, .NET 8, WinUI 3); modlar: parametresiz = GUI, `--service`, `--cli`, `--watchdog`, `--restore-internet`, `--tunnel-worker`.
 - **Derleme:** `powershell -ExecutionPolicy Bypass -File scripts\build.ps1` (varsayılan Release) → `App\AegisWarp.exe`
 - **Test:** `powershell -ExecutionPolicy Bypass -File scripts\test.ps1 -Configuration Release`
 - **Son test durumu:** .NET **107/107** (Architecture 8, Client 21, Engines 27, Security 19, Service 32), Rust **3/3** ve Go (`go vet` + `go test`) geçti; **0 uyarı / 0 hata** (Full Tunnel kill switch düzeltmeleri dâhil).
-- **Canlı kurulum:** `%LOCALAPPDATA%\Programs\AegisWarp\App` **#017 (0.1.2) derlemesiyle güncellendi** (481 öğe, `Update-AegisWarpInstall.ps1`, SHA256 = repo derlemesiyle birebir). `AegisWarpService` `Running`, oturum `Disconnected`; HKCU proxy kapalı, AegisWarp'e ait WFP/NRPT kaydı yok.
+- **Canlı kurulum:** `%LOCALAPPDATA%\Programs\AegisWarp\App` **#018 ile 0.1.2 derlemesine yenilendi** — **487/487 dosya** SHA256 eşitlendi (`mismatched=0, missing=0`, `AegisWarp.exe` = `A96C673586F368AF…`, `FileVersion=0.1.2.0`); servis (`Running`) ve GUI/tray kurulu 0.1.2 ikilisini çalıştırıyor. Oturum `Disconnected`, HKCU proxy kapalı, AegisWarp'e ait WFP/NRPT kaydı yok.
 - **Yayın:** `v0.1.2` → `Setup.exe` (SHA256 `f03bcbd1a0ef344e…`), `Portable.zip` (`a163d04e9d9b7e9c…`), `SHA256SUMS-v0.1.2.txt`.
 
 ---
@@ -49,6 +49,23 @@ Yeni oturum: önce `AGENTS.md` kurallarını uygula, sonra aşağıdaki **Günce
 ---
 
 ## 📚 Kayıtlar (en yeni en üstte)
+
+### #018 — 2026-12-06 03:42 — Kurulu kopya 0.1.2 ile yenilendi ve doğrulandı; `Update-AegisWarpInstall.ps1` dayanıklı hâle getirildi
+- **Yapan:** DeepAI Code (pi)
+- **Kullanıcı isteği:** “renew the files too so that i can use the latest version.” — kurulu kopyanın en son sürümle tazelenip çalışır hâlde doğrulanması.
+- **Yapılanlar:**
+  1. **Kurulu kopyanın tamamı SHA256 ile doğrulandı:** `%LOCALAPPDATA%\Programs\AegisWarp\App` içindeki **487/487** dosyanın hash'i repo `App\` derlemesiyle birebir (`mismatched=0, missing=0`); `AegisWarp.exe` = `A96C673586F368AF7966208113B05109D505B825D1FA0B1EB141C45631F3B542`, `FileVersion=0.1.2.0`.
+  2. **Servis ve GUI yeniden başlatıldı:** `AegisWarpService` `Running` (PID 29124, `%LOCALAPPDATA%\...\App\AegisWarp.exe --service`), kullanıcı modu GUI/tray de kurulu 0.1.2 ikilisini gösteriyor (PID 22552).
+  3. **Yenilenen kurulumla canlı duman testi:** `--cli connect --mode FullAnycastPrivacy --killswitch Off` → `Probing → Connecting → Connected`, `WireGuardUdp 162.159.192.1:2408 Mtu=1420`; `HKCU ProxyEnable=1 ProxyServer=127.0.0.1:10808`; `example.com -> 172.66.147.243`; proxy üzerinden HTTP **200** (577 B). Ardından `disconnect` + `--restore-internet`.
+  4. **`scripts\Update-AegisWarpInstall.ps1` sağlamlaştırıldı:** (a) `Stop-Service ... -Force`, `$ErrorActionPreference='Stop'` altında SCM hatasında tüm dağıtımı durduruyordu (dosya hiç kopyalanmıyordu) — durdurma artık `sc.exe stop` ile yapılıp gerçek durum yoklanarak kararlaştırılıyor, ayrıca sürecin dosya tutamaklarını bırakması bekleniyor; (b) 127.0.0.1:10808 dinleme kontrolü koşulsuz uyarıyordu — yerel gizlilik proxy'si yalnızca oturum `Connected` iken bağlanacağı için betik artık CLI oturum durumunu okuyor ve yalnızca gerçekten bağlıyken uyarıyor; `??` (yalnızca PowerShell 7) kullanımı 5.1 uyumlu hâle getirildi.
+  5. Commit `814f429` (`fix(installer): make Update-AegisWarpInstall.ps1 5.1-safe and tolerant of a clean stop`) `origin/main`'e push edildi.
+- **Değişen dosyalar:** `scripts\Update-AegisWarpInstall.ps1`, `AI_WORKLOG.md`.
+- **Doğrulama:**
+  - `Update-AegisWarpInstall.ps1` → **exit 0**, `Kurulum güncellendi: 481 öğe kopyalandı`, `AegisWarp arayüzü yeniden başlatıldı.`, `Proxy beklenildiği gibi sessiz (oturum durumu: Disconnected).`
+  - Dosya ağacı eşitliği: **487/487**, `mismatched=0`, `missing=0`.
+  - Canlı duman testi ve son makine durumu yukarıda; `[WFP] Removed all AegisWarp WFP providers, sublayers, and filters.`, `[NRPT] Removed 0 AegisWarp DNS policy rule(s)`, `Proxy` artık kapatıldı, internet doğrudan **200**.
+  - Betik `[System.Management.Automation.Language.Parser]::ParseFile` ile Windows PowerShell 5.1 sözdizimi temiz.
+- **Kalan sorunlar / notlar:** Yok. Kurulu kopya, servis ve GUI 0.1.2'de; repo `origin/main` (`814f429`) ile eşitlendi; `v0.1.2` release'i hâlâ `Latest`.
 
 ### #017 — 2026-12-06 02:56 — Full Tunnel kill switch DNS siyahlaşması, port-443 bypass'ı, kalıcı filtre kilitlenmesi, yarış durumu, sessiz fail-open ve HKCU proxy boşluğu giderildi; v0.1.2 yayınlandı
 - **Yapan:** DeepAI Code (pi)
