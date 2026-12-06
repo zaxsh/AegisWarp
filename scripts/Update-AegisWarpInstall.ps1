@@ -102,6 +102,29 @@ foreach ($process in $running) {
     }
 }
 
+function Stop-AegisWarpService {
+    param([string]$Name)
+
+    # 'Stop-Service ... -Force' aborts the whole script under $ErrorActionPreference='Stop'
+    # whenever SCM reports an error even though the service does stop, so the stop is
+    # driven through sc.exe and the outcome is decided by polling the actual status.
+    $svc = Get-Service -Name $Name -ErrorAction SilentlyContinue
+    if (-not $svc) { return $true }
+    if ($svc.Status -ne 'Running') { return $true }
+
+    Write-Host "'$Name' hizmeti durduruluyor..."
+    & sc.exe stop $Name 2>&1 | ForEach-Object { Write-Host "  $_" }
+
+    $deadline = (Get-Date).AddSeconds(45)
+    while ((Get-Date) -lt $deadline) {
+        Start-Sleep -Seconds 1
+        $status = (Get-Service -Name $Name -ErrorAction SilentlyContinue).Status
+        if ($status -eq 'Stopped') { return $true }
+    }
+
+    return ((Get-Service -Name $Name -ErrorAction SilentlyContinue).Status -eq 'Stopped')
+}
+
 $service = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
 $serviceWasRunning = $false
 if ($service) {
@@ -111,9 +134,16 @@ if ($service) {
             Write-Host "[DryRun] '$ServiceName' hizmeti durdurulacaktı." -ForegroundColor DarkGray
         }
         else {
-            Write-Host "'$ServiceName' hizmeti durduruluyor..."
-            Stop-Service -Name $ServiceName -Force
-            $service.WaitForStatus("Stopped", [TimeSpan]::FromSeconds(30))
+            $null = Stop-AegisWarpService -Name $ServiceName
+            # The service process may still be releasing its file handles after the SCM
+            # reports Stopped; wait for the process to actually disappear before copying.
+            $procDeadline = (Get-Date).AddSeconds(30)
+            while ((Get-Date) -lt $procDeadline) {
+                $holding = Get-CimInstance Win32_Process -Filter "Name='AegisWarp.exe'" -ErrorAction SilentlyContinue |
+                    Where-Object { $_.CommandLine -like '*--service*' }
+                if (-not $holding) { break }
+                Start-Sleep -Seconds 1
+            }
         }
     }
 }
@@ -159,7 +189,24 @@ if ($service -and $serviceWasRunning -and -not $SkipServiceRestart) {
 
     $owner = Get-ListeningPortOwner -Port 10808
     if ($owner -eq 0) {
-        Write-Warning "Hizmet çalışıyor ancak 127.0.0.1:10808 dinlenmiyor görünüyor; AegisWarp arayüzünden durumu kontrol edin."
+        # The local privacy proxy only binds 127.0.0.1:10808 while a session is connected,
+        # so a silent port after a clean restart is expected unless one is still up.
+        $sessionState = $null
+        try {
+            $stateOut = & $targetExe --cli status --timeout 10 2>$null | Out-String
+            if ($stateOut -match 'State=(\w+)') { $sessionState = $Matches[1] }
+        }
+        catch { }
+
+        $stateLabel = $sessionState
+        if ([string]::IsNullOrWhiteSpace($stateLabel)) { $stateLabel = 'bilinmiyor' }
+
+        if ($sessionState -eq 'Connected') {
+            Write-Warning "Hizmet çalışıyor ve oturum Connected ancak 127.0.0.1:10808 dinlenmiyor görünüyor; AegisWarp arayüzünden durumu kontrol edin."
+        }
+        else {
+            Write-Host "Proxy beklenildiği gibi sessiz (oturum durumu: $stateLabel)." -ForegroundColor DarkGray
+        }
     }
     else {
         Write-Host "Proxy dinleme doğrulandı (127.0.0.1:10808, PID $owner)." -ForegroundColor Green
