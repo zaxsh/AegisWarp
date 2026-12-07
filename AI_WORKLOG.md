@@ -72,9 +72,9 @@ Yeni oturum: önce `AGENTS.md` kurallarını uygula, sonra aşağıdaki **Günce
 - **Yapılanlar:**
   1. GitHub reposu `zaxsh/AegisWarp` → `zaxsh/AegisWarp-1` olarak yeniden adlandırıldı.
   2. Yerel git `origin` remote URL'si `https://github.com/zaxsh/AegisWarp-1.git` olarak güncellendi ve `main` push edildi.
-  3. Proje klasörü `C:\Users\fih\Desktop\AegisWarp` → `C:\Users\fih\Desktop\AegisWarp 1` olarak yeniden adlandırıldı.
+  3. **YARIM KALDI:** Proje klasörü `C:\Users\fih\Desktop\AegisWarp` → `C:\Users\fih\Desktop\AegisWarp 1` olarak yeniden adlandırılmak istendi ancak aktif IDE/çalışma alanı klasörde açık tutamaç tuttuğu için `Rename-Item` erişim hatası (`IOException`) verdi. IDE kapatıldıktan sonra klasörün elle yeniden adlandırılması gerekiyor.
 - **Değişen dosyalar:** `AI_WORKLOG.md` (bu kayıt ve Güncel Durum). Kod/derleme değişikliği yok.
-- **Doğrulama:** `gh repo rename`, `git remote -v`, `git push origin main`, `Test-Path "C:\Users\fih\Desktop\AegisWarp 1"`.
+- **Doğrulama:** `gh repo rename` (`zaxsh/AegisWarp-1`), `git remote -v`, `git -c http.sslBackend=openssl push origin main`. Klasör yeniden adlandırması açık çalışma alanı kilidi nedeniyle bekliyor.
 - **Kalan sorunlar / notlar:** AegisWarp 1 arşive alındı; yeni geliştirme AegisWarp 2 altında devam edecek.
 
 ---
