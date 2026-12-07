@@ -107,9 +107,15 @@ if ($ActionCount -ne $RecoveryDelaysMs.Count) {
     throw "Expected $($RecoveryDelaysMs.Count) recovery actions, found $ActionCount."
 }
 
+# SCM stores the FailureActions blob with a leading byte-count prefix: the first
+# uint32 is the blob size, lpRebootMsg/lpCommand are zero, cActions sits at offset
+# 12, and a second uint32 size prefix precedes the first action. The first real
+# action therefore starts at offset 20 (observed live: 44 bytes total =
+# 5-uint32 header + 3 x (type, delay) pairs).
+$FirstActionOffset = 20
 $RecordedDelays = @()
 for ($i = 0; $i -lt $ActionCount; $i++) {
-    $Offset = 16 + ($i * 8)
+    $Offset = $FirstActionOffset + ($i * 8)
     $ActionType = [System.BitConverter]::ToUInt32($FailureBytes, $Offset)
     $DelayMs = [System.BitConverter]::ToUInt32($FailureBytes, $Offset + 4)
     if ($ActionType -ne 1) {
@@ -131,8 +137,29 @@ Write-Host "Verified recovery actions: restart at $($RecoveryDelaysMs -join ' ms
 
 # Register crash-safe boot NRPT recovery task
 Write-Host "Registering boot NRPT Watchdog scheduled task 'AegisWarpNrptRecovery'..." -ForegroundColor Cyan
-schtasks.exe /Create /TN "AegisWarpNrptRecovery" /TR "$QuotedExe --watchdog --force" /SC ONSTART /RU SYSTEM /RL HIGHEST /F | Out-Host
+$TaskCommand = "$QuotedExe --watchdog --force"
+schtasks.exe /Create /TN "AegisWarpNrptRecovery" /TR "$TaskCommand" /SC ONSTART /RU SYSTEM /RL HIGHEST /F | Out-Host
 if ($LASTEXITCODE -ne 0) { throw "schtasks /Create failed with exit code $LASTEXITCODE." }
+
+# Read the task back (XML form exposes the action command; the LIST form does not)
+# and verify it points at the expected watchdog command before reporting success.
+$TaskXml = & schtasks.exe /Query /TN "AegisWarpNrptRecovery" /XML 2>&1 | Out-String
+if ($LASTEXITCODE -ne 0) {
+    throw "schtasks /Query failed with exit code $LASTEXITCODE after registering 'AegisWarpNrptRecovery'."
+}
+$TaskAction = [regex]::Match($TaskXml, '<Command>(?<Cmd>.*?)</Command>', [System.Text.RegularExpressions.RegexOptions]::Singleline)
+if (-not $TaskAction.Success) {
+    throw "Boot task 'AegisWarpNrptRecovery' has no action command. XML: $TaskXml"
+}
+$RecordedCommand = [System.Net.WebUtility]::HtmlDecode($TaskAction.Groups['Cmd'].Value.Trim()) + ' ' + [System.Net.WebUtility]::HtmlDecode(([regex]::Match($TaskXml, '<Arguments>(?<Args>.*?)</Arguments>', [System.Text.RegularExpressions.RegexOptions]::Singleline)).Groups['Args'].Value.Trim())
+# schtasks stores the quoted exe path and the arguments separately, so the
+# reconstructed command is quote-free; compare quote-insensitively.
+$RecordedCommand = ($RecordedCommand -replace '\s+', ' ').Trim()
+$ExpectedTaskCommand = ($TaskCommand -replace '"', '')
+if ($RecordedCommand -ne $ExpectedTaskCommand) {
+    throw "Boot task 'AegisWarpNrptRecovery' was registered but points at '$RecordedCommand' instead of '$ExpectedTaskCommand'. XML: $TaskXml"
+}
+Write-Host "Verified boot task: 'AegisWarpNrptRecovery' -> $RecordedCommand" -ForegroundColor Green
 
 if ($StartNow) {
     Start-Service -Name $ServiceName
