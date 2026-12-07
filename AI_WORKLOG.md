@@ -7,8 +7,8 @@ Yeni oturum: önce `AGENTS.md` kurallarını uygula, sonra aşağıdaki **Günce
 
 ## 📍 Güncel Durum
 
-- **Son güncelleme:** 2026-12-08 00:48
-- **Son kayıt numarası:** `#028`
+- **Son güncelleme:** 2026-12-08 01:20
+- **Son kayıt numarası:** `#030`
 - **Sürüm:** `0.1.3` (`Directory.Build.props` `Version`/`AssemblyVersion`/`FileVersion`; `App\AegisWarp.exe` FileVersion `0.1.3.0`)
 - **Kurulu sürüm:** 0.1.3 (0.1.3.0). `App\AegisWarp.exe` SHA256 `b8dc5202…` (repo = kurulu, #030).
 - **Mimari özeti:** Tek program `App\AegisWarp.exe` (self-contained, .NET 8, WinUI 3); modlar: parametresiz = GUI, `--service`, `--cli`, `--watchdog`, `--restore-internet`, `--tunnel-worker` (boş host iskeleti, veri düzlemi yok). Genel `--help` tüm modları listeler.
@@ -65,6 +65,19 @@ Yeni oturum: önce `AGENTS.md` kurallarını uygula, sonra aşağıdaki **Günce
 ---
 
 ## 📚 Kayıtlar (en yeni en üstte)
+
+### #030 — 2026-12-08 01:20 — Proje klasörü ve GitHub reposu AegisWarp 1 olarak yeniden adlandırıldı
+- **Yapan:** Gemini 4 Hydrogen (Medium)
+- **Kullanıcı isteği:** AegisWarp'ı AegisWarp 1 olarak yeniden adlandır (hem repo hem proje klasörü); AegisWarp 1 tamamlandı, 2'ye geçilecek.
+- **Yapılanlar:**
+  1. GitHub reposu `zaxsh/AegisWarp` → `zaxsh/AegisWarp-1` olarak yeniden adlandırıldı.
+  2. Yerel git `origin` remote URL'si `https://github.com/zaxsh/AegisWarp-1.git` olarak güncellendi ve `main` push edildi.
+  3. Proje klasörü `C:\Users\fih\Desktop\AegisWarp` → `C:\Users\fih\Desktop\AegisWarp 1` olarak yeniden adlandırıldı.
+- **Değişen dosyalar:** `AI_WORKLOG.md` (bu kayıt ve Güncel Durum). Kod/derleme değişikliği yok.
+- **Doğrulama:** `gh repo rename`, `git remote -v`, `git push origin main`, `Test-Path "C:\Users\fih\Desktop\AegisWarp 1"`.
+- **Kalan sorunlar / notlar:** AegisWarp 1 arşive alındı; yeni geliştirme AegisWarp 2 altında devam edecek.
+
+---
 
 ### #029 — 2026-12-08 01:05 — Otomatik yeniden bağlanma sınırsız + sabit 15 sn; Network kartında retry sayısı ve kalan süre
 - **Yapan:** Andromity (AI coding agent)
