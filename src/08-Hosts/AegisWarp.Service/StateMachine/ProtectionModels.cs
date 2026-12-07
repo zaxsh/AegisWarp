@@ -31,7 +31,9 @@ public sealed record ProtectionSnapshot(
     string? EndpointIp,
     int EndpointPort,
     int NegotiatedMtu,
-    int LocalProxyPort = 0)
+    int LocalProxyPort = 0,
+    int ReconnectAttempt = 0,
+    DateTime? ReconnectNextAttemptUtc = null)
 {
     public static ProtectionSnapshot Initial { get; } = new(
         TunnelStatus.Disconnected,

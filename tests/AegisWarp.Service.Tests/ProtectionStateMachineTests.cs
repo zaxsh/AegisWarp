@@ -726,6 +726,64 @@ public sealed class ProtectionStateMachineTests
     }
 
     [Fact]
+    public async Task AutoReconnect_ZeroMaxAttempts_RetriesUntilConnected()
+    {
+        // 0 means unlimited: with delay 0 the loop keeps trying (no budget exhaustion)
+        // until the driver finally connects.
+        var driver = new FlakyProbeDriver { FailuresBeforeSuccess = 8 };
+        var (fsm, _, _, _, _) = CreateFsm(driver);
+        using var _ = fsm;
+
+        await fsm.RequestConnectAsync(ReconnectTestSettings(maxAttempts: 0));
+
+        Assert.Equal(TunnelStatus.Connected, fsm.CurrentSnapshot.Status);
+        Assert.Equal(9, driver.ProbeCalls); // initial attempt + 8 retries
+        Assert.Equal(0, fsm.CurrentSnapshot.ReconnectAttempt);
+        Assert.Null(fsm.CurrentSnapshot.ReconnectNextAttemptUtc);
+    }
+
+    [Fact]
+    public async Task AutoReconnect_PendingRetryPublishesCountdownToSnapshot()
+    {
+        var driver = new FlakyProbeDriver { FailuresBeforeSuccess = 1 };
+        var (fsm, _, _, _, _) = CreateFsm(driver);
+        using var _ = fsm;
+
+        Task connectTask = fsm.RequestConnectAsync(ReconnectTestSettings(maxAttempts: 0, delaySeconds: 60));
+
+        // Poll for the published retry state: attempt #1 and a next-attempt time
+        // roughly one fixed delay (60 s in the test) ahead.
+        ProtectionSnapshot? pending = null;
+        for (int i = 0; i < 50 && pending is null; i++)
+        {
+            ProtectionSnapshot current = fsm.CurrentSnapshot;
+            if (current.ReconnectAttempt == 1 && current.ReconnectNextAttemptUtc is not null)
+            {
+                pending = current;
+            }
+            else
+            {
+                await Task.Delay(20);
+            }
+        }
+
+        Assert.NotNull(pending);
+        Assert.Equal(1, pending!.ReconnectAttempt);
+        double secondsLeft = (pending.ReconnectNextAttemptUtc!.Value - DateTime.UtcNow).TotalSeconds;
+        Assert.InRange(secondsLeft, 30, 61);
+
+        await fsm.RequestDisconnectAsync();
+        await connectTask;
+
+        Assert.Equal(TunnelStatus.Disconnected, fsm.CurrentSnapshot.Status);
+        // DisconnectCoreAsync zeroes the published countdown and the loop resets
+        // the snapshot counter before returning; the budget resets fully on the
+        // next user-initiated connect.
+        Assert.Null(fsm.CurrentSnapshot.ReconnectNextAttemptUtc);
+        Assert.Equal(0, fsm.CurrentSnapshot.ReconnectAttempt);
+    }
+
+    [Fact]
     public async Task AutoReconnect_DoesNotResurrectAfterManualDisconnect()
     {
         var driver = new FlakyProbeDriver { FailuresBeforeSuccess = 0 };

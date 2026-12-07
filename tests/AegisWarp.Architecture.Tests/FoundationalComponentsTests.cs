@@ -115,6 +115,12 @@ public sealed class FoundationalComponentsTests
             AutoReconnectDelaySeconds = 12,
         };
 
+        // Defaults: unlimited attempts (0), fixed 15 s interval.
+        var defaults = new AegisSettings();
+        Assert.True(defaults.AutoReconnect);
+        Assert.Equal(0, defaults.AutoReconnectMaxAttempts);
+        Assert.Equal(15, defaults.AutoReconnectDelaySeconds);
+
         MainSettingsIpcEntity ipc = toIpc.Map(settings);
         Assert.False(ipc.AutoReconnect);
         Assert.Equal(7, ipc.AutoReconnectMaxAttempts);

@@ -28,23 +28,24 @@ public sealed record AegisSettings
 
     /// <summary>
     /// When enabled, a <i>user-initiated</i> connection that fails (probe/connect/failover)
-    /// is retried automatically with exponential backoff instead of staying disconnected.
+    /// is retried automatically at a fixed interval instead of staying disconnected.
     /// A manual disconnect always cancels the retry loop. Defaults to enabled.
     /// </summary>
     public bool AutoReconnect { get; init; } = true;
 
     /// <summary>
     /// Maximum automatic reconnect attempts after a failed connect sequence.
-    /// Values are clamped to [0, 20] by the state machine; 0 disables retries entirely.
+    /// Values are clamped to [0, 20] by the state machine; 0 means <b>unlimited</b>
+    /// retries (the default) until the user disconnects or restores the network.
+    /// Use <see cref="AutoReconnect"/> = false to disable retries entirely.
     /// </summary>
-    public int AutoReconnectMaxAttempts { get; init; } = 5;
+    public int AutoReconnectMaxAttempts { get; init; }
 
     /// <summary>
-    /// Base delay (seconds) before the first automatic reconnect attempt; subsequent
-    /// attempts double the delay up to a 60 second ceiling. Clamped to [0, 60] by the
-    /// state machine; 0 means "retry immediately" (used by tests).
+    /// Fixed delay (seconds) between automatic reconnect attempts. Clamped to [0, 60]
+    /// by the state machine; 0 means "retry immediately" (used by tests). Defaults to 15.
     /// </summary>
-    public int AutoReconnectDelaySeconds { get; init; } = 5;
+    public int AutoReconnectDelaySeconds { get; init; } = 15;
 
     public bool AutoProtectUnsecuredWifi { get; init; } = true;
     public bool DisableWeakHostSetting { get; init; } = true;

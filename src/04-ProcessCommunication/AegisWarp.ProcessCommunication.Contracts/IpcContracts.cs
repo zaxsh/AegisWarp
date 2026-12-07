@@ -204,6 +204,8 @@ public sealed class ProtectionStateIpcEntity
     [ProtoMember(8)] public int EndpointPort { get; set; }
     [ProtoMember(9)] public int NegotiatedMtu { get; set; }
     [ProtoMember(10)] public int LocalProxyPort { get; set; }
+    [ProtoMember(11)] public int ReconnectAttempt { get; set; }
+    [ProtoMember(12)] public DateTime? ReconnectNextAttemptUtc { get; set; }
 }
 
 [ProtoContract]

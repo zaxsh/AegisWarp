@@ -262,6 +262,12 @@
                     <StackPanel Spacing="3">
                         <TextBlock Text="Network" FontSize="11" Foreground="{StaticResource AegisMutedTextBrush}" />
                         <TextBlock Text="{x:Bind ViewModel.WifiSecuritySummary, Mode=OneWay}" FontSize="15" FontWeight="SemiBold" Foreground="{StaticResource AegisPrimaryTextBrush}" TextTrimming="CharacterEllipsis" />
+                        <TextBlock
+                            Text="{x:Bind ViewModel.ReconnectStatusText, Mode=OneWay}"
+                            Visibility="{x:Bind ViewModel.HasReconnectStatus, Mode=OneWay}"
+                            FontSize="11"
+                            Foreground="{StaticResource AegisMutedTextBrush}"
+                            TextTrimming="CharacterEllipsis" />
                         <HyperlinkButton
                             Content="Install Kernel Service"
                             Command="{x:Bind ViewModel.InstallKernelServiceCommand}"

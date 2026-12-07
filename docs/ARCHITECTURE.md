@@ -265,18 +265,18 @@ Two invariants are enforced by unit tests:
    application to reach that resolver on port 443, silently bypassing the catch-all block.
 2. **IPv6 leak protection wins.** No IPv6 resolver permit is emitted while `blockIpv6Leaks` is true.
 
-#### Automatic Reconnect (bounded retry of user-initiated connects)
+#### Automatic Reconnect (unlimited fixed-interval retry of user-initiated connects)
 
 `ProtectionStateMachine.RunConnectWithAutoReconnectAsync` wraps the connection sequence:
 when a **user-initiated** connect fails (probe, connect, or failover ending disconnected),
-the machine retries it automatically, bounded by the settings below, instead of staying
-disconnected. Operational verification notes are in `docs\OPERATIONS.md` §4.1.
+the machine retries it automatically at a fixed interval instead of staying disconnected.
+Operational verification notes are in `docs\OPERATIONS.md` §4.1.
 
 | Setting | Default | Range (clamped) | Meaning |
 |---|---|---|---|
 | `AutoReconnect` | `true` | — | Master switch; `false` = single attempt, no retry |
-| `AutoReconnectMaxAttempts` | `5` | `0`–`20` | **Additional** attempts after the first failure; `0` disables retries |
-| `AutoReconnectDelaySeconds` | `5` | `0`–`60` | Base delay before the first retry; doubled per attempt, capped at 60 s |
+| `AutoReconnectMaxAttempts` | `0` | `0`–`20` | **Additional** attempts after the first failure; `0` = **unlimited** |
+| `AutoReconnectDelaySeconds` | `15` | `0`–`60` | Fixed delay before every retry (0 = immediate, test-only) |
 
 Semantics enforced by `RunConnectWithAutoReconnectAsync` and its tests:
 

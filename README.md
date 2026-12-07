@@ -19,7 +19,7 @@
   - **No silent fail-open:** if the kill switch cannot be enforced (for example the client runs in Standalone User Mode without elevation), the session reports `Degraded` with `FirewallApplyFailed` instead of a healthy `Connected`.
 - **Local Radix NetShield:** Reversed-label domain suffix Trie (`< 1 ms` lookup across 100k+ domains) blocking malware, phishing, ads, and trackers locally via Hosts and Adblock Plus lists with SHA-256 verification.
 - **Crash-Safe Network Recovery:** Unified `App\AegisWarp.exe` supports `--watchdog` (process exit watcher + boot scheduled task) and `--restore-internet` to purge WFP filters, NRPT DNS locks, and persisted routes even after hard crashes.
-- **Automatic Reconnect:** A user-initiated connection that fails (probe, connect, or failover) is retried automatically with exponential backoff instead of staying disconnected. It is on by default (5 attempts, 5 s base delay, doubling up to a 60 s ceiling) and can be tuned or disabled in settings or from the CLI; a manual disconnect or network restore cancels a pending retry immediately. See [Automatic Reconnect](#automatic-reconnect) below.
+- **Automatic Reconnect:** A user-initiated connection that fails (probe, connect, or failover) is retried automatically at a fixed 15 s interval until it connects or you disconnect — no attempt limit by default. It can be tuned or disabled in settings or from the CLI; a manual disconnect or network restore cancels a pending retry immediately. The Dashboard Network card shows the retry count and the seconds until the next attempt. See [Automatic Reconnect](#automatic-reconnect) below.
 
 ---
 
@@ -70,13 +70,13 @@ service retries it automatically instead of leaving the session disconnected:
   `AutoConnectOnLaunch`, not this loop, that brings a session up.
 
 ```powershell
-# Connect with the defaults (5 attempts, 5 s / 10 s / 20 s / 40 s / 60 s backoff)
+# Connect with the defaults (unlimited retries, fixed 15 s interval)
 App\AegisWarp.exe --cli connect
 
 # One-shot: fail once, stay disconnected
 App\AegisWarp.exe --cli connect --no-auto-reconnect
 
-# Tune the retry budget
+# Bound the retries and change the interval
 App\AegisWarp.exe --cli connect --auto-reconnect-attempts 8 --auto-reconnect-delay 3
 ```
 
@@ -108,5 +108,8 @@ See [docs/BUILD.md](docs/BUILD.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 ---
 
 ## AI-Assisted Development
+
+Every action taken by AI agents on this project is recorded in [AI_WORKLOG.md](AI_WORKLOG.md). Each agent reads the rules in [AGENTS.md](AGENTS.md) before starting work, resumes from where the previous session left off, and appends a new entry to the log once its task is finished.
+AI-Assisted Development
 
 Every action taken by AI agents on this project is recorded in [AI_WORKLOG.md](AI_WORKLOG.md). Each agent reads the rules in [AGENTS.md](AGENTS.md) before starting work, resumes from where the previous session left off, and appends a new entry to the log once its task is finished.

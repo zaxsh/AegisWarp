@@ -150,8 +150,8 @@ public sealed class AegisSettingsFromIpcMapper : IMapper<MainSettingsIpcEntity, 
             DisableWeakHostSetting = leftEntity.DisableWeakHostSetting,
             EnableDpiBypass = leftEntity.EnableDpiBypass,
             // Older clients do not send the reconnect fields (ProtoMember 15-17 is additive);
-            // clamp them to the documented ranges so a zero-filled default cannot disable
-            // retries or produce nonsensical delays.
+            // clamp them to the documented ranges. 0 attempts means unlimited retries, so a
+            // zero-filled default from an old client is safe (unlimited, not disabled).
             AutoReconnect = leftEntity.AutoReconnect,
             AutoReconnectMaxAttempts = Math.Clamp(leftEntity.AutoReconnectMaxAttempts, 0, 20),
             AutoReconnectDelaySeconds = Math.Clamp(leftEntity.AutoReconnectDelaySeconds, 0, 60),

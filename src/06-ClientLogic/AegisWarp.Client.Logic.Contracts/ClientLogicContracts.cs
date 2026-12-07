@@ -15,7 +15,9 @@ public sealed record ProtectionStateChangedMessage(
     int EndpointPort,
     int LocalProxyPort = 0,
     ProtectionError Error = ProtectionError.None,
-    string? ErrorMessage = null);
+    string? ErrorMessage = null,
+    int ReconnectAttempt = 0,
+    DateTime? ReconnectNextAttemptUtc = null);
 
 public sealed record DomainRoutedMessage(DomainRoutingDecision Decision);
 

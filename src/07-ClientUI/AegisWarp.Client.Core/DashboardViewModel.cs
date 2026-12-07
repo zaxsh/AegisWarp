@@ -108,6 +108,15 @@ public sealed partial class DashboardViewModel : ViewModelBase,
     private string _wifiSecuritySummary = "Checking...";
 
     [ObservableProperty]
+    private string _reconnectStatusText = string.Empty;
+
+    [ObservableProperty]
+    private bool _hasReconnectStatus;
+
+    private int _reconnectAttempt;
+    private DateTime? _reconnectNextAttemptUtc;
+
+    [ObservableProperty]
     private string _lastFeedbackMessage = string.Empty;
 
     public DashboardViewModel(
@@ -147,6 +156,9 @@ public sealed partial class DashboardViewModel : ViewModelBase,
             Mode = message.Mode;
             ActiveProtocol = message.ActiveProtocol;
             NetworkBlocked = message.NetworkBlocked;
+            _reconnectAttempt = message.ReconnectAttempt;
+            _reconnectNextAttemptUtc = message.ReconnectNextAttemptUtc;
+            RefreshReconnectStatusText(DateTime.UtcNow);
 
             if (IsConnected && !wasConnected)
             {
@@ -431,6 +443,34 @@ public sealed partial class DashboardViewModel : ViewModelBase,
         OnPropertyChanged(nameof(IsFullAnycastMode));
     }
 
+    // Retry summary for the Network card, directly under the Ethernet/Wi-Fi line. The
+    // attempt count and the seconds left until the next automatic reconnect come from
+    // the service snapshot; the 1 s session-clock tick refreshes the countdown, and
+    // the line is hidden whenever no retry is pending (connected, manually
+    // disconnected, or auto-reconnect disabled).
+    private void RefreshReconnectStatusText(DateTime nowUtc)
+    {
+        if (_reconnectAttempt <= 0)
+        {
+            ReconnectStatusText = string.Empty;
+            HasReconnectStatus = false;
+            return;
+        }
+
+        if (_reconnectNextAttemptUtc is { } next)
+        {
+            double remaining = (next - nowUtc).TotalSeconds;
+            int seconds = remaining > 0 ? (int)Math.Ceiling(remaining) : 0;
+            ReconnectStatusText = $"Retry #{_reconnectAttempt} · next in {seconds}s";
+        }
+        else
+        {
+            ReconnectStatusText = $"Retry #{_reconnectAttempt}";
+        }
+
+        HasReconnectStatus = true;
+    }
+
     // Single funnel for every telemetry-driven label, so the dashboard can never show a
     // number that did not come through ConnectionStatisticsTracker.
     private void ApplyStatistics(ConnectionStatistics stats)
@@ -473,16 +513,24 @@ public sealed partial class DashboardViewModel : ViewModelBase,
         {
             while (await timer.WaitForNextTickAsync(ct))
             {
-                if (_connectedSinceUtc.HasValue)
+                bool hasSessionClock = _connectedSinceUtc.HasValue;
+                bool hasRetryCountdown = _reconnectAttempt > 0;
+                if (hasSessionClock || hasRetryCountdown)
                 {
                     _dispatcher.Enqueue(() =>
                     {
+                        DateTime now = DateTime.UtcNow;
+
+                        if (hasRetryCountdown)
+                        {
+                            RefreshReconnectStatusText(now);
+                        }
+
                         if (!IsConnected || !_connectedSinceUtc.HasValue)
                         {
                             return;
                         }
 
-                        DateTime now = DateTime.UtcNow;
                         TimeSpan elapsed = now - _connectedSinceUtc.Value;
                         SessionDurationText = elapsed.ToString(@"hh\:mm\:ss");
                         ApplyStatistics(_statistics.Snapshot(now));

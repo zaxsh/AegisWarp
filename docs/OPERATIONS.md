@@ -169,17 +169,21 @@ A user-initiated `connect` that fails (probe, connect, or failover) is retried
 automatically — see the settings table in `README.md` and the FSM semantics in
 `docs\ARCHITECTURE.md` ADR-003. Quick checklist:
 
-- Defaults: `AutoReconnect=true`, 5 additional attempts, 5 s base delay (5→10→20→40→60 s,
-  capped at 60 s). CLI: `--no-auto-reconnect`, `--auto-reconnect-attempts <0-20>`,
-  `--auto-reconnect-delay <0-60>`.
+- Defaults: `AutoReconnect=true`, **unlimited** attempts (`AutoReconnectMaxAttempts=0`),
+  fixed **15 s** interval (no backoff). CLI: `--no-auto-reconnect`,
+  `--auto-reconnect-attempts <0=unlimited|1-20>`, `--auto-reconnect-delay <0-60>`.
+- While a retry is pending the Dashboard Network card shows `Retry #N · next in Xs`
+  (under the Ethernet/Wi-Fi line, app open only) and `--cli status` prints
+  `Reconnect=N RetryIn=Xs`; the countdown is published by the FSM snapshot
+  (`ReconnectAttempt` / `ReconnectNextAttemptUtc`).
 - Automated coverage (no elevation): `ProtectionStateMachineTests` auto-reconnect tests
-  (flaky probe recovers, disabled = single attempt, attempt cap, disconnect during the
-  wait cancels, no resurrection after manual disconnect) plus the settings-mapper
-  round-trip/clamp test.
-- Live verification is **still open**: the installed copy is 0.1.2, and after an upgrade
-  to 0.1.3 the retry loop must be exercised with a real drop (e.g. kill the endpoint or
-  block the probe path) before it can be called verified. A client-process crash is out
-  of scope — `AutoConnectOnLaunch` covers the next launch.
+  (flaky probe recovers, disabled = single attempt, attempt cap, unlimited-until-connected,
+  pending-retry snapshot countdown, disconnect during the wait cancels, no resurrection
+  after manual disconnect) plus the settings-mapper round-trip/clamp test and the
+  dashboard retry-line test.
+- Live verification is **still open**: the retry loop must be exercised with a real drop
+  (e.g. kill the endpoint or block the probe path) before it can be called verified.
+  A client-process crash is out of scope — `AutoConnectOnLaunch` covers the next launch.
 
 ---
 

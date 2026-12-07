@@ -180,8 +180,12 @@ public sealed class ProtectionStateMachine : IProtectionStateMachine
             EndpointPort = 0,
             NegotiatedMtu = 0,
             LocalProxyPort = 0,
+            ReconnectAttempt = _reconnectAttempt,
+            ReconnectNextAttemptUtc = null,
         };
 
+        // FireAndApplyAsync publishes Probing; do not publish here as well or
+        // stream subscribers would see Probing twice.
         await FireAndApplyAsync(ProtectionTrigger.ConnectRequested, CancellationToken.None);
         return sessionToken;
     }
@@ -350,12 +354,13 @@ public sealed class ProtectionStateMachine : IProtectionStateMachine
     }
 
     /// <summary>
-    /// Drives the initial attempt plus the bounded automatic-reconnect retries for a
+    /// Drives the initial attempt plus the automatic-reconnect retries for a
     /// user-initiated connect. Retries only happen while the user still wants a
     /// connection (<see cref="_connectionDesired"/>, cleared by disconnect/restore) and
-    /// the settings allow them. The wait between attempts uses exponential backoff and
+    /// the settings allow them. The wait between attempts is a fixed interval and
     /// is cancellable through both the caller's token and the session token, so an
-    /// explicit disconnect interrupts a pending retry immediately.
+    /// explicit disconnect interrupts a pending retry immediately. A max-attempts
+    /// setting of 0 means unlimited retries; a positive value bounds the loop.
     /// </summary>
     private async Task RunConnectWithAutoReconnectAsync(AegisSettings settings, CancellationToken sessionToken, CancellationToken ct)
     {
@@ -364,13 +369,18 @@ public sealed class ProtectionStateMachine : IProtectionStateMachine
 
         if (await RunConnectionSequenceAsync(settings, sessionToken, ct))
         {
+            // The successful sequence already published Connected with the counter at
+            // its pre-reset value (0 on a first-try success, where the snapshot was
+            // also reset). Do not publish again just to zero the fields: clients that
+            // assert exact transition sequences would see a duplicate Connected.
             _reconnectAttempt = 0;
+            _snapshot = _snapshot with { ReconnectAttempt = 0, ReconnectNextAttemptUtc = null };
             return;
         }
 
         int maxAttempts = Math.Clamp(settings.AutoReconnectMaxAttempts, 0, MaxAutoReconnectAttemptsCeiling);
-        int baseDelaySeconds = Math.Clamp(settings.AutoReconnectDelaySeconds, 0, MaxAutoReconnectDelaySecondsCeiling);
-        if (!settings.AutoReconnect || maxAttempts == 0)
+        int delaySeconds = Math.Clamp(settings.AutoReconnectDelaySeconds, 0, MaxAutoReconnectDelaySecondsCeiling);
+        if (!settings.AutoReconnect)
         {
             return;
         }
@@ -401,15 +411,41 @@ public sealed class ProtectionStateMachine : IProtectionStateMachine
                 return;
             }
 
-            if (_reconnectAttempt >= maxAttempts)
+            if (maxAttempts > 0 && _reconnectAttempt >= maxAttempts)
             {
                 _logger.Info("FSM", $"Automatic reconnect exhausted after {maxAttempts} attempt(s); remaining disconnected until the next explicit connect.");
                 return;
             }
 
             _reconnectAttempt++;
-            TimeSpan delay = ComputeReconnectDelay(baseDelaySeconds, _reconnectAttempt);
-            _logger.Info("FSM", $"Automatic reconnect attempt {_reconnectAttempt}/{maxAttempts} in {delay.TotalSeconds:0.#} s.");
+            TimeSpan delay = TimeSpan.FromSeconds(delaySeconds);
+            DateTime? nextAttemptUtc = delay > TimeSpan.Zero ? DateTime.UtcNow.Add(delay) : null;
+            if (maxAttempts > 0)
+            {
+                _logger.Info("FSM", $"Automatic reconnect attempt {_reconnectAttempt}/{maxAttempts} in {delay.TotalSeconds:0.#} s.");
+            }
+            else
+            {
+                _logger.Info("FSM", $"Automatic reconnect attempt {_reconnectAttempt} (unlimited) in {delay.TotalSeconds:0.#} s.");
+            }
+
+            // Publish the retry counter and countdown so clients (dashboard Network
+            // card / CLI) can show attempt # and seconds until the next try.
+            await _transitionGate.WaitAsync(CancellationToken.None);
+            try
+            {
+                _snapshot = _snapshot with
+                {
+                    ReconnectAttempt = _reconnectAttempt,
+                    ReconnectNextAttemptUtc = nextAttemptUtc,
+                };
+                PublishCurrentState();
+            }
+            finally
+            {
+                _transitionGate.Release();
+            }
+
             if (delay > TimeSpan.Zero)
             {
                 try
@@ -421,6 +457,20 @@ public sealed class ProtectionStateMachine : IProtectionStateMachine
                 {
                     return;
                 }
+            }
+
+            // Clear the countdown without publishing: the retry's own
+            // BeginConnectionCoreAsync publishes Probing next (with the countdown
+            // already null from the snapshot reset there), so publishing here would
+            // only duplicate the previous Disconnected state to stream subscribers.
+            await _transitionGate.WaitAsync(CancellationToken.None);
+            try
+            {
+                _snapshot = _snapshot with { ReconnectNextAttemptUtc = null };
+            }
+            finally
+            {
+                _transitionGate.Release();
             }
 
             if (ct.IsCancellationRequested || sessionToken.IsCancellationRequested)
@@ -454,28 +504,13 @@ public sealed class ProtectionStateMachine : IProtectionStateMachine
 
             if (await RunConnectionSequenceAsync(settings, attemptToken, ct))
             {
+                // As above: the successful sequence published Connected already; zero
+                // the snapshot fields without re-publishing a duplicate Connected.
                 _reconnectAttempt = 0;
+                _snapshot = _snapshot with { ReconnectAttempt = 0, ReconnectNextAttemptUtc = null };
                 return;
             }
         }
-    }
-
-    private static TimeSpan ComputeReconnectDelay(int baseDelaySeconds, int attempt)
-    {
-        if (baseDelaySeconds <= 0)
-        {
-            return TimeSpan.Zero;
-        }
-
-        // Exponential backoff (base, 2x, 4x, ...) with a 60 s ceiling, computed without
-        // overflow: the doubling stops as soon as the ceiling is reached.
-        long seconds = baseDelaySeconds;
-        for (int i = 1; i < attempt && seconds < MaxAutoReconnectDelaySecondsCeiling; i++)
-        {
-            seconds = Math.Min(seconds * 2, MaxAutoReconnectDelaySecondsCeiling);
-        }
-
-        return TimeSpan.FromSeconds(seconds);
     }
 
     public async Task RequestDisconnectAsync(bool keepPermanentKillSwitch = false, CancellationToken ct = default)
@@ -800,6 +835,8 @@ public sealed class ProtectionStateMachine : IProtectionStateMachine
             EndpointPort = snapshot.EndpointPort,
             NegotiatedMtu = snapshot.NegotiatedMtu,
             LocalProxyPort = snapshot.LocalProxyPort,
+            ReconnectAttempt = snapshot.ReconnectAttempt,
+            ReconnectNextAttemptUtc = snapshot.ReconnectNextAttemptUtc,
         });
     }
 
@@ -875,6 +912,8 @@ public sealed class ProtectionStateMachine : IProtectionStateMachine
                 EndpointPort = 0,
                 NegotiatedMtu = 0,
                 LocalProxyPort = 0,
+                ReconnectAttempt = 0,
+                ReconnectNextAttemptUtc = null,
             };
             await _sideEffects.ApplyAsync(_snapshot, _settings, keepPermanentKillSwitch, ct);
             PublishCurrentState();
@@ -902,6 +941,8 @@ public sealed class ProtectionStateMachine : IProtectionStateMachine
             EndpointPort = 0,
             NegotiatedMtu = 0,
             LocalProxyPort = 0,
+            ReconnectAttempt = 0,
+            ReconnectNextAttemptUtc = null,
         };
         await FireAndApplyAsync(ProtectionTrigger.CleanupCompleted, ct);
     }

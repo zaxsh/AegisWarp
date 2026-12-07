@@ -283,7 +283,9 @@ public sealed class ServiceConnectionManager(
                     item.EndpointPort,
                     item.LocalProxyPort,
                     (ProtectionError)item.ErrorCode,
-                    item.ErrorMessage));
+                    item.ErrorMessage,
+                    item.ReconnectAttempt,
+                    item.ReconnectNextAttemptUtc));
             }
         }
         catch (OperationCanceledException)

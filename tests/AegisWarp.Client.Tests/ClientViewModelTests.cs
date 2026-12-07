@@ -236,6 +236,59 @@ public sealed class ClientViewModelTests
         Assert.False(vm.HasFeedback);
     }
 
+    [Fact]
+    public void DashboardViewModel_ShowsReconnectAttemptAndCountdownUnderNetwork()
+    {
+        var messenger = new WeakReferenceMessenger();
+        var sender = new EventMessageSender(messenger);
+        var logger = new InMemoryRingLogger(100);
+        var serializer = new SystemTextJsonSerializer();
+        var resolver = new SettingsConflictResolver();
+        string tempSettings = Path.Combine(Path.GetTempPath(), $"aegis_dash_retry_{Guid.NewGuid():N}.json");
+        var store = new JsonSettingsStore(serializer, resolver, sender, logger, tempSettings);
+        var orchestrator = new ProtectionOrchestrator(new StubGateway(), store, logger);
+
+        using var vm = new DashboardViewModel(orchestrator, new StubConnectionManager(), new ImmediateUiDispatcher());
+        messenger.RegisterAll(vm);
+
+        Assert.False(vm.HasReconnectStatus);
+
+        // Disconnected with a pending automatic retry: attempt #2, next try in ~15 s.
+        sender.Send(new ProtectionStateChangedMessage(
+            TunnelStatus.Disconnected,
+            OperatingMode.SmartHybrid,
+            TransportProtocol.Auto,
+            false,
+            null,
+            0,
+            LocalProxyPort: 0,
+            Error: ProtectionError.EndpointProbeFailed,
+            ErrorMessage: "probe failed",
+            ReconnectAttempt: 2,
+            ReconnectNextAttemptUtc: DateTime.UtcNow.AddSeconds(15)));
+
+        Assert.True(vm.HasReconnectStatus);
+        Assert.StartsWith("Retry #2", vm.ReconnectStatusText);
+        Assert.Contains("next in", vm.ReconnectStatusText);
+
+        // Connected clears the retry line.
+        sender.Send(new ProtectionStateChangedMessage(
+            TunnelStatus.Connected,
+            OperatingMode.SmartHybrid,
+            TransportProtocol.WireGuardUdp,
+            false,
+            "162.159.193.1",
+            2408,
+            LocalProxyPort: 10808,
+            Error: ProtectionError.None,
+            ErrorMessage: null,
+            ReconnectAttempt: 0,
+            ReconnectNextAttemptUtc: null));
+
+        Assert.False(vm.HasReconnectStatus);
+        Assert.Equal(string.Empty, vm.ReconnectStatusText);
+    }
+
     private sealed class StubConnectionManager : IServiceConnectionManager
     {
         public bool IsConnectedToService => true;

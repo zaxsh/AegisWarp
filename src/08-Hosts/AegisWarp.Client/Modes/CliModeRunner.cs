@@ -263,8 +263,15 @@ internal static class CliModeRunner
 
     private static void PrintState(ProtectionStateIpcEntity state)
     {
+        string reconnect = state.ReconnectAttempt > 0 ? $" Reconnect={state.ReconnectAttempt}" : string.Empty;
+        if (state.ReconnectNextAttemptUtc is { } next)
+        {
+            double remaining = (next - DateTime.UtcNow).TotalSeconds;
+            reconnect += remaining > 0 ? $" RetryIn={remaining:0.#}s" : " RetryIn=0s";
+        }
+
         Console.WriteLine(
-            $"State={state.Status} Mode={state.Mode} Protocol={state.ActiveProtocol} Endpoint={state.EndpointIp}:{state.EndpointPort} Mtu={state.NegotiatedMtu} NetworkBlocked={state.NetworkBlocked} Error={state.ErrorCode}");
+            $"State={state.Status} Mode={state.Mode} Protocol={state.ActiveProtocol} Endpoint={state.EndpointIp}:{state.EndpointPort} Mtu={state.NegotiatedMtu} NetworkBlocked={state.NetworkBlocked} Error={state.ErrorCode}{reconnect}");
         if (!string.IsNullOrWhiteSpace(state.ErrorMessage))
         {
             Console.WriteLine($"  ErrorDetail={state.ErrorMessage}");
@@ -294,8 +301,8 @@ internal static class CliModeRunner
         bool skipSystemProxy = false;
         bool keepSystemProxy = false;
         bool autoReconnect = true;
-        int autoReconnectMaxAttempts = 5;
-        int autoReconnectDelaySeconds = 5;
+        int autoReconnectMaxAttempts = 0;
+        int autoReconnectDelaySeconds = 15;
         int watchCount = 0;
 
         var positional = new List<string>();
@@ -363,7 +370,7 @@ internal static class CliModeRunner
                 case "--auto-reconnect-attempts":
                     if (i + 1 >= args.Length || !int.TryParse(args[++i], out autoReconnectMaxAttempts) || autoReconnectMaxAttempts < 0 || autoReconnectMaxAttempts > 20)
                     {
-                        error = "Invalid --auto-reconnect-attempts value (0-20).";
+                        error = "Invalid --auto-reconnect-attempts value (0 = unlimited, 1-20 = bounded).";
                         return false;
                     }
                     break;
@@ -460,7 +467,7 @@ internal static class CliModeRunner
         Console.WriteLine("  [--no-system-proxy] do not apply the user HKCU WinINET proxy while connected");
         Console.WriteLine("  [--keep-system-proxy] leave the user HKCU WinINET proxy in place after the command exits");
         Console.WriteLine("  [--no-auto-reconnect] do not retry automatically when the connection fails");
-        Console.WriteLine("  [--auto-reconnect-attempts <0-20>] [--auto-reconnect-delay <0-60 sec>] automatic reconnect tuning for 'connect'");
+        Console.WriteLine("  [--auto-reconnect-attempts <0=unlimited|1-20>] [--auto-reconnect-delay <0-60 sec>] automatic reconnect tuning for 'connect' (defaults: unlimited, 15 sec)");
     }
 
     private sealed record CliOptions(
