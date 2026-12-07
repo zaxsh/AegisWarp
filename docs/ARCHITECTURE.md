@@ -10,12 +10,12 @@
 
 | Subsystem / Pattern | Decision | Rationale & Clean-Room Implementation in AegisWarp |
 |---|---|---|
-| **Multi-Process Privilege Separation** | **Adopted** | Unprivileged `Medium` integrity UI (`AegisWarp.Client`) communicates over an authenticated Named Pipe with `LocalSystem` controller (`AegisWarp.Service`), while data-plane sockets/native memory run inside an isolated restricted-SID `LocalSystem` worker (`AegisWarp.TunnelWorker`). |
+| **Privilege Separation Inside One Executable** | **Adopted** | The unprivileged `Medium`-integrity GUI/CLI process (`AegisWarp.exe`) communicates over an authenticated Named Pipe with the `LocalSystem` service process, which is the **same binary** started as `AegisWarp.exe --service`. WFP, NRPT and tunnel ownership stay in the privileged process; no separate controller or data-plane executable exists. |
 | **9-Layer Zero-Cycle Solution DAG + Quartet Pattern** | **Adopted** | Strict topological layering (`00-Shared` through `08-Hosts` + `09-Native`) with `.Contracts` / Implementation / `.EntityMapping` / Autofac `*.Installers` separation and automated CI cycle detection (`cycle_count = 0`). |
 | **Code-First gRPC over Windows Named Pipes + Peer-PID Auth** | **Adopted** | `protobuf-net.Grpc` over HTTP/2 over ephemeral Named Pipes published in `HKLM\SOFTWARE\AegisWarp\gRPC\PipeName`, `PipeSecurity` (`S-1-5-11` ReadWrite + `LocalSystem` FullControl), and `NamedPipeAuthorizationMiddleware` checking `GetNamedPipeClientProcessId`, image path directory parity, and version parity (`401 Unauthorized` + version headers on mismatch). |
 | **`Stateless` FSM + Side Effects Pipeline + `RetryId`** | **Adopted** | `Stateless` FSM drives deterministic connection/failover lifecycles, firing `ProtectionStateSideEffects` (WFP Kill Switch, Split Tunneling, IPv6 protection, NRPT) and enforcing idempotency via `IRetryableEntity`. |
 | **Hardened Native DLL Loading & Export Cross-Verification** | **Adopted** | `SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_DEFAULT_DIRS)` + `NativeLibrary.SetDllImportResolver` probing base, `Resources\`, and `x64\`, paired with automated CI PE export verification (`0` missing symbols). |
-| **3-Tier WFP Kill Switch + NRPT + Crash Recovery** | **Adopted** | Dynamic (`1001`) and Permanent (`1000`) WFP sessions (`fwpuclnt.dll`) with BFE health pre-check, RFC1918 LAN allow rules, `NetworkInterfacePolicyLease` RAII Weak Host restoration, `ServerRoutes.json` journal, NRPT (`DnsPolicyConfig`), `AegisWarp.NrptWatchdog.exe` (`--pid` & boot `--force`), and standalone `AegisWarp.RestoreInternet.exe`. |
+| **3-Tier WFP Kill Switch + NRPT + Crash Recovery** | **Adopted** | Dynamic (`1001`) and Permanent (`1000`) WFP sessions (`fwpuclnt.dll`) with BFE health pre-check, RFC1918 LAN allow rules, `NetworkInterfacePolicyLease` RAII Weak Host restoration, `ServerRoutes.json` journal, NRPT (`DnsPolicyConfig`), and two recovery modes of the single executable: `AegisWarp.exe --watchdog` (`--pid` / boot `--force`) and `AegisWarp.exe --restore-internet`. |
 | **WinUI 3 + Autofac `*.Installers` + `WeakReferenceMessenger`** | **Adopted** | Unpackaged WinUI 3 shell, single-instance Win32 mutex/event activation, `EventMessageReceiverActivationModule` auto-subscription, `H.NotifyIcon.WinUI` tray, `SettingsConflictResolver`, `wlanapi.dll` unsecured Wi-Fi monitor, and installed app/browser auto-discovery. |
 | **Account, Auth, Subscriptions & Telemetry** | **Discarded** | Zero SRP-6a (`proton_srp_cffi`), FIDO2/WebAuthn login, accounts, subscription/plan OID checks, upsell carousels, announcements, server-side `RestrictionList`, obfuscated `GuestHoleServers.json`, Sentry crash uploads, `StatisticalEvents`, Proton REST/SPKI pinning/`protonpro.xyz`, `LocalAgent.dll`, and legacy OpenVPN/TAP/`TlsVerify`. |
 | **All-or-Nothing Commercial VPN Routing** | **Replaced** | Replaced by **Hybrid 3-Engine Architecture** (Engine A residential-IP DPI-bypass + Engine B accountless Anycast/Stealth tunnel + Engine C self-healing smart traffic orchestrator) to eliminate "Please disable your VPN" warnings while keeping zero unreachable sites. |
@@ -27,52 +27,79 @@
 
 ---
 
-## ADR-001 — Multi-Process Topology & 9-Layer Zero-Cycle Solution DAG
+## ADR-001 — Single-Executable Process Topology & 9-Layer Zero-Cycle Solution DAG
+
+### One Executable, Six Modes
+
+AegisWarp ships exactly **one** executable: `App\AegisWarp.exe` (project `src\08-Hosts\AegisWarp.Client`; `WinExe`, self-contained `net8.0-windows10.0.22621.0` x64, unpackaged WinUI 3). The helper executables named in earlier revisions (`AegisWarp.Service.exe`, `AegisWarp.Cli.exe`, `AegisWarp.TunnelWorker.exe`, `AegisWarp.NrptWatchdog.exe`, `AegisWarp.RestoreInternet.exe`) do not exist. Each is a command-line mode selected by `Program.Main` before any WinUI type is touched; `src\08-Hosts\AegisWarp.Service` is a **library** hosted by the same executable in `--service` mode.
+
+| Mode | Command line | Identity / session | Responsibility |
+|---|---|---|---|
+| **Desktop** | (no arguments) | Interactive user, Medium integrity | WinUI 3 shell + tray; owns the user's HKCU WinINET proxy |
+| **Service** | `--service` | `LocalSystem`, SCM service `AegisWarpService` | Named-pipe gRPC server, `Stateless` FSM, DNS/NetShield, WFP kill switch, tunnel driver |
+| **CLI** | `--cli <command>` | Interactive user | Headless status/connect/disconnect/diagnostics harness |
+| **Watchdog** | `--watchdog [--pid <pid>] [--force]` | `LocalSystem` (boot task) | Purges AegisWarp NRPT rules after service death |
+| **Restore** | `--restore-internet` | Elevated operator | Strips AegisWarp WFP providers/filters, NRPT rules, routes and proxy |
+| **Tunnel worker** | `--tunnel-worker` | `LocalSystem` | **Scaffold only** — an empty generic host; no tunnel, no data plane (see below) |
 
 ### Process & Trust Boundary Topology
 
 ```mermaid
 flowchart TD
     subgraph UserSession["User Desktop Session (Medium Integrity)"]
-        Client["AegisWarp.Client.exe<br/>(WinUI 3 + .NET 8 + Autofac + H.NotifyIcon)"]
-        Cli["AegisWarp.Cli.exe<br/>(Headless Verification & Automation Harness)"]
+        Gui["AegisWarp.exe — GUI + tray<br/>WinUI 3 · HKCU proxy coordinator"]
+        Cli["AegisWarp.exe --cli<br/>Headless control & diagnostics"]
     end
 
     subgraph IPC["Authenticated Local IPC"]
-        Pipe["Windows Named Pipe (HTTP/2 + protobuf-net.Grpc)<br/>HKLM\\SOFTWARE\\AegisWarp\\gRPC\\PipeName<br/>ACL: S-1-5-11 ReadWrite + Peer PID ImagePath Check"]
+        Pipe["Named Pipe (HTTP/2 + protobuf-net.Grpc)<br/>HKLM\\SOFTWARE\\AegisWarp\\gRPC\\PipeName<br/>ACL: S-1-5-11 ReadWrite · same-directory AegisWarp.exe · version parity"]
     end
 
-    subgraph SystemSession["Privileged Windows Services & Recovery (LocalSystem)"]
-        Svc["AegisWarp.Service.exe<br/>(Kestrel Named Pipe gRPC + Stateless FSM + SmartRouter + Local NetShield DNS + WFP)"]
-        Worker["AegisWarp.TunnelWorker.exe<br/>(Restricted SID LocalSystem Data-Plane Runner)"]
-        Watchdog["AegisWarp.NrptWatchdog.exe<br/>(--pid &lt;ServicePID&gt; / Boot Task --force)"]
-        Restore["AegisWarp.RestoreInternet.exe<br/>(Standalone Elevated WFP + NRPT + Route Reset)"]
+    subgraph SystemSession["LocalSystem Processes (same binary, different mode)"]
+        Svc["AegisWarp.exe --service<br/>SCM: AegisWarpService<br/>Kestrel gRPC · Stateless FSM · DNS · WFP"]
+        Watch["AegisWarp.exe --watchdog<br/>ONSTART task: AegisWarpNrptRecovery"]
+        Restore["AegisWarp.exe --restore-internet<br/>elevated operator reset"]
+        Worker["AegisWarp.exe --tunnel-worker<br/>scaffold only — no data plane"]
     end
 
-    subgraph NativeEngines["In-Process Native Engines (C++ / Go / Rust)"]
-        Cxx["AegisWarp.IPFilter.dll (C++ WFP)<br/>AegisWarp.NetworkUtil.dll (C++ IPHLPAPI)"]
-        Rust["aegis_dpi_engine.dll (Rust)<br/>DPI Desync + DoH/DoQ/ECH + Radix NetShield"]
-        Go["aegis_tunnel_core.dll (Go)<br/>WireGuardNT / AmneziaWG / MASQUE / uTLS Stealth + Anycast Prober"]
+    subgraph Native["Native Components Loaded In-Process"]
+        Cxx["AegisWarp.IPFilter.dll (C++/WFP)<br/>AegisWarp.NetworkUtil.dll (C++/IP Helper)"]
+        Wg["wireguard.dll (WireGuardNT, stock signed)"]
+        Staged["aegis_dpi_engine.dll (Rust) · aegis_tunnel_core (Go)<br/>staged for a future data plane — NOT wired (no LibraryImport)"]
     end
 
-    subgraph Kernel["Windows Kernel (WHQL-Signed Only for Stock Windows)"]
+    subgraph Kernel["Windows Kernel"]
         BFE["Windows BFE / WFP + Dnscache NRPT"]
-        Drivers["wintun.sys / wireguard.sys / optional signed WinDivert64.sys"]
     end
 
-    Client <-->|"gRPC + Peer-PID Auth"| Pipe
-    Cli <-->|"gRPC + Peer-PID Auth"| Pipe
+    Gui <-->|"gRPC + peer authorization"| Pipe
+    Cli <-->|"gRPC + peer authorization"| Pipe
     Pipe <--> Svc
-    Svc -->|"spawns & supervises"| Worker
-    Svc -->|"spawns --pid"| Watchdog
     Svc --> Cxx
-    Svc --> Rust
-    Worker --> Go
+    Svc --> Wg
     Cxx --> BFE
-    Go --> Drivers
-    Rust --> Drivers
-    Restore -->|"Strips WFP + NRPT + Routes"| BFE
+    Svc --> BFE
+    Watch -->|"purges NRPT rules"| BFE
+    Restore -->|"strips WFP + NRPT + routes"| BFE
 ```
+
+### Native Components — What the Shipped Process Actually Loads
+
+| Component | Language & build | Loaded by | Status |
+|---|---|---|---|
+| `AegisWarp.IPFilter.dll` | C++20 / CMake (`scripts\build-native.ps1`) | `AegisWarp.NetworkFilter` (`LibraryImport`) in the service | **Shipped and active** |
+| `AegisWarp.NetworkUtil.dll` | C++20 / CMake | `AegisWarp.OperatingSystems` (`NetworkUtilNative`) | **Shipped and active** |
+| `wireguard.dll` (WireGuardNT) | Stock, signed driver API | `AegisWarp.Engines.Tunnel` (`WireGuardNtNative.TryLoad`) | Optional; active only when the driver is installed |
+| `aegis_dpi_engine.dll` | Rust (`cargo build --release`) | No managed `LibraryImport` call site | Built and staged in `App\`; **not wired** |
+| `aegis_tunnel_core` | Go module | No C-shared build, no managed call site | `go vet` / `go test` only; **not shipped** |
+
+Consequence: the DPI-bypass engine and the WireGuard/MASQUE/Stealth transports are currently implemented in **managed C#** (`TransparentDpiBypassProxy`, `TunnelTransports`). The Rust and Go components are staged for a future native data plane and must not be described as active engines.
+
+### Tunnel-Worker Scope
+
+`--tunnel-worker` is a reserved coordination mode, not a functioning data plane. `TunnelWorkerModeRunner` initializes native bootstrap and then runs an **empty** generic host registered under the service name `AegisWarp TunnelWorker`. It creates no Wintun adapter, reads no WireGuard keys, exposes no IPC endpoint, and carries no traffic; no installer or scheduled task registers it with the SCM. The real Engine B data plane runs inside `AegisWarp.exe --service`.
+
+Follow-up (out of scope for the 0.1.x line): either implement the isolated worker (Wintun adapter ownership, key material hand-off over the existing authenticated pipe, supervisor restart policy) or remove the mode so `--help` and the docs cannot over-promise it.
 
 ### 9-Layer Directed Acyclic Graph (`cycle_count = 0`)
 
@@ -86,7 +113,7 @@ flowchart BT
     L5["Layer 5: 05-Engines (4 projects)<br/>Engines.Contracts, Engines.DpiBypass, Engines.Tunnel, Engines.SmartRouter"]
     L6["Layer 6: 06-ClientLogic (3 projects)<br/>Client.EventMessaging, Client.Logic.Contracts, Client.Logic"]
     L7["Layer 7: 07-ClientUI (1 project)<br/>Client.Core"]
-    L8["Layer 8: 08-Hosts (6 projects)<br/>Service, TunnelWorker, NrptWatchdog, RestoreInternet, Cli, Client"]
+    L8["Layer 8: 08-Hosts (2 projects)<br/>Client (single executable host) + Service (library hosted by --service)"]
 
     L1 --> L0
     L2 --> L1
@@ -133,19 +160,19 @@ flowchart BT
 | **5** | `src/05-Engines/` | `Engines.Contracts`, `Engines.DpiBypass`, `Engines.Tunnel`, `Engines.SmartRouter` | References Layers `0..5` only (never UI or ProcessCommunication). |
 | **6** | `src/06-ClientLogic/` | `Client.EventMessaging`, `Client.Logic.Contracts`, `Client.Logic` | References Layers `0..6` only; no WinUI dependency. |
 | **7** | `src/07-ClientUI/` | `Client.Core` | ViewModels & navigators; references Layers `0..7`. |
-| **8** | `src/08-Hosts/` | `Service`, `TunnelWorker`, `NrptWatchdog`, `RestoreInternet`, `Cli`, `Client` | Leaf executables only; `NrptWatchdog` has **0 project refs & 0 NuGet refs**. |
-| **9** | `src/09-Native/` | `AegisWarp.IPFilter`, `AegisWarp.NetworkUtil`, `aegis_tunnel_core`, `aegis_dpi_engine` | C++17 / Go / Rust C-ABI DLLs loaded via `NativeBootstrap`. |
+| **8** | `src/08-Hosts/` | `Client` (executable host), `Service` (library) | Only `AegisWarp.Client` produces an executable; it emits the single `App\AegisWarp.exe`. `Service` is hosted by that same executable in `--service` mode and references Layers `0..7` only. |
+| **9** | `src/09-Native/` | `AegisWarp.IPFilter`, `AegisWarp.NetworkUtil`, `aegis_tunnel_core`, `aegis_dpi_engine` | C++20 (loaded via `LibraryImport` — shipped) / Go / Rust staged, **not wired** (no `LibraryImport` yet, see ADR-001/ADR-008). |
 
 ---
 
 ## ADR-002 — Named-Pipe gRPC IPC Contracts & Peer-Process Authorization
 
-1. **Transport & Discovery:** Kestrel HTTP/2 listener bound to ephemeral pipe `AegisWarp-<random>` (`HKLM\SOFTWARE\AegisWarp\gRPC\PipeName`), created atomically on `AegisWarp.Service` start and deleted on shutdown.
+1. **Transport & Discovery:** Kestrel HTTP/2 listener bound to ephemeral pipe `AegisWarp-<random>` (`HKLM\SOFTWARE\AegisWarp\gRPC\PipeName`), created atomically when `AegisWarp.exe --service` starts and deleted on shutdown.
 2. **Pipe ACLs:** `PipeSecurity` grants `ReadWrite` to `S-1-5-11` (Authenticated Users) and `FullControl` to `LocalSystem`.
 3. **Middleware Verification (`NamedPipeAuthorizationMiddleware`):**
    - Extracts underlying `NamedPipeServerStream` handle and calls `kernel32!GetNamedPipeClientProcessId`.
    - Resolves connecting PID full executable path via `QueryFullProcessImageNameW`.
-   - Verifies directory parity (or side-by-side versioned sibling `vX.Y.Z\`) against installed `AegisWarp.Service.exe` and compares `FileVersionInfo` parity.
+   - Requires the peer to run from the **same directory** as the service (`Environment.ProcessPath`) or to be the exact service image path, and accepts only the file name `AegisWarp.exe`; the client and service versions must be identical (`FileVersionInfo`). There is no separate installed service binary to compare against.
    - Rejects unauthorized binaries with `HTTP 401 Unauthorized` plus diagnostic headers: `ClientProcessPath`, `ServiceProcessPath`, `InstalledServicePath`, `ClientProcessVersion`, `ServiceProcessVersion`, `InstalledServiceVersion`.
 4. **Contracts (`AegisWarp.ProcessCommunication.Contracts`):**
    - `IAegisControlService`: `ConnectAsync`, `DisconnectAsync`, `SetOperatingModeAsync`, `ApplySettingsAsync`, `SetDomainOverrideAsync`, `ClearDomainRouteCacheAsync`, `UpdateBlocklistsAsync`, `GetNetworkTrafficAsync`, `RepeatStateAsync`, `RestoreNetworkAsync`.
@@ -238,6 +265,37 @@ Two invariants are enforced by unit tests:
    application to reach that resolver on port 443, silently bypassing the catch-all block.
 2. **IPv6 leak protection wins.** No IPv6 resolver permit is emitted while `blockIpv6Leaks` is true.
 
+#### Automatic Reconnect (bounded retry of user-initiated connects)
+
+`ProtectionStateMachine.RunConnectWithAutoReconnectAsync` wraps the connection sequence:
+when a **user-initiated** connect fails (probe, connect, or failover ending disconnected),
+the machine retries it automatically, bounded by the settings below, instead of staying
+disconnected. Operational verification notes are in `docs\OPERATIONS.md` §4.1.
+
+| Setting | Default | Range (clamped) | Meaning |
+|---|---|---|---|
+| `AutoReconnect` | `true` | — | Master switch; `false` = single attempt, no retry |
+| `AutoReconnectMaxAttempts` | `5` | `0`–`20` | **Additional** attempts after the first failure; `0` disables retries |
+| `AutoReconnectDelaySeconds` | `5` | `0`–`60` | Base delay before the first retry; doubled per attempt, capped at 60 s |
+
+Semantics enforced by `RunConnectWithAutoReconnectAsync` and its tests:
+
+- **Only while the user wants a connection.** The loop runs only while
+  `_connectionDesired` is set and the snapshot is `Disconnected`; a manual
+  `RequestDisconnectAsync` / `RestoreNetworkAsync` clears the desire, cancels the pending
+  wait (the delay is linked to both the caller and session tokens), and bumps the
+  operation version, so a stale retry can never resurrect a session the user closed.
+- **Fresh budget per connect.** `_reconnectAttempt` is reset at the start of every
+  user-initiated connect sequence (and on success); it is not reset inside the loop.
+- **Each retry gets a fresh session token.** `BeginConnectionCoreAsync` replaces the
+  session `CancellationTokenSource` and cancels the previous token, so the retry must
+  continue with the token it returns — reusing the cancelled token would stop the probe
+  immediately (a bug the regression tests caught).
+- **Exhaustion is terminal, not looping.** After `AutoReconnectMaxAttempts` retries the
+  machine logs `Automatic reconnect exhausted …` and stays `Disconnected` until the next
+  explicit connect. CLI equivalents: `--no-auto-reconnect`, `--auto-reconnect-attempts`,
+  `--auto-reconnect-delay` on `connect` (see README).
+
 #### Network-Change Re-Apply
 
 A Full Tunnel lock enumerates resolvers at apply time. Moving between networks or renewing a DHCP lease
@@ -272,7 +330,7 @@ left enforcing them.
 ## ADR-005 — DPI-Bypass Packet Strategy (Engine A)
 
 Engine A operates **without changing the user's residential IP**:
-1. **Local Encrypted DNS + ECH + Local NetShield (`AegisWarp.Dns` + `aegis_dpi_engine.dll`):**
+1. **Local Encrypted DNS + ECH + Local NetShield (`AegisWarp.Dns`; the Rust `aegis_dpi_engine` is staged but not wired — see ADR-008):**
    - Listens on loopback (`127.0.0.1:53` / configurable port), resolves via parallel DoH (`RFC 8484`), DoQ (`RFC 9250`), and DoT (`RFC 7858`) with `HTTPS` SVCB / Encrypted Client Hello (ECH) support, poisoned/non-public IP filtering, and `< 1 ms` Radix/Suffix Trie NetShield blocking (`Off`, `Malware & Phishing`, `Malware + Ads + Trackers`, optional `Adult/Gambling`).
 2. **Packet-Level & Proxy DPI Circumvention (`IDpiBypassEngine` / `IDpiPacketEngine`):**
    - **TLS ClientHello SNI Fragmentation:** Splits ClientHello before/inside the SNI extension across multiple TCP segments (`split-pos=1..2`, disorder/out-of-order optional).
@@ -298,8 +356,8 @@ Engine A operates **without changing the user's residential IP**:
 3. **4-Layer Crash Recovery Guarantee:**
    - **Layer 1 (In-Process RAII):** `NetworkInterfacePolicyLease` restores Weak Host Send/Receive; `ServerRoutes.json` route journal reconciles on startup/shutdown.
    - **Layer 2 (OS Kernel Auto-Cleanup):** Dynamic WFP session auto-drops filters on handle close/process death.
-   - **Layer 3 (Out-of-Process Watchdog):** `AegisWarp.NrptWatchdog.exe --pid <ServicePID>` waits on the service process and purges `AegisWarp` NRPT rules immediately on crash; a boot-time scheduled task runs `--force` on startup.
-   - **Layer 4 (Manual Emergency Tool):** Standalone `AegisWarp.RestoreInternet.exe` (and 1-click UI button) deterministically strips all `AegisWarp` WFP providers/sublayers/filters, NRPT entries, and residual static routes.
+   - **Layer 3 (Out-of-Process Watchdog):** `AegisWarp.exe --watchdog --pid <ServicePID>` waits on the service process and purges `AegisWarp` NRPT rules immediately on crash. `Install-AegisWarpService.ps1` registers an `ONSTART` scheduled task `AegisWarpNrptRecovery` that runs `--watchdog --force`; the running service does **not** spawn the PID-attached watcher itself.
+   - **Layer 4 (Manual Emergency Tool):** `AegisWarp.exe --restore-internet` (and the 1-click UI button) deterministically strips all `AegisWarp` WFP providers/sublayers/filters, NRPT entries, residual static routes and the user proxy.
 
 ---
 
@@ -325,13 +383,17 @@ Engine A operates **without changing the user's residential IP**:
 
 ## ADR-008 — Native FFI Boundaries & CI Export-Verification Matrix
 
+This table mirrors the actually-loaded components listed in ADR-001; it is the
+authoritative statement of what the shipped `App\AegisWarp.exe` P/Invokes. The Rust and
+Go components are **built and tested but not wired** — no managed code binds to them yet.
+
 | Native Binary | Language / ABI | Managed Consumer | Core Responsibility |
 |---|---|---|---|
-| `Resources\AegisWarp.IPFilter.dll` | C++17 (`cdecl`, `fwpuclnt.lib`) | `AegisWarp.NetworkFilter` | WFP sessions, transactions, providers, sublayers, dynamic/permanent kill-switch & DNS/LAN/IPv6 filters |
-| `Resources\AegisWarp.NetworkUtil.dll` | C++17 (`cdecl`, `iphlpapi.lib`) | `AegisWarp.OperatingSystems` | Best interface lookup, IPv6 enable/disable, adapter metrics, Weak Host policy helpers |
-| `x64\aegis_dpi_engine.dll` | Rust (`cdylib`, `extern "C"`) | `AegisWarp.Engines.DpiBypass`, `AegisWarp.Dns` | Local DoH/DoQ/ECH proxy, `< 1 ms` Radix NetShield matcher, SNI fragmentation / TTL desync / QUIC obfuscation |
-| `x64\aegis_tunnel_core.dll` | Go 1.27 (`cgo`, `c-shared`) | `AegisWarp.TunnelWorker`, `AegisWarp.Engines.Tunnel` | WireGuardNT/Wintun runner, AmneziaWG obfuscated UDP, MASQUE HTTP/3, uTLS Stealth TCP/443, Anycast prober |
-| `wintun.dll` / `wireguard.dll` | Upstream WHQL C ABI (`stdcall`) | `AegisWarp.TunnelWorker` | Signed L3 Wintun ring adapter & WireGuardNT kernel data plane |
+| `Resources\AegisWarp.IPFilter.dll` | C++20 (`cdecl`, `fwpuclnt.lib`) | `AegisWarp.NetworkFilter` (`LibraryImport`) | WFP sessions, transactions, providers, sublayers, dynamic/permanent kill-switch & DNS/LAN/IPv6 filters |
+| `Resources\AegisWarp.NetworkUtil.dll` | C++20 (`cdecl`, `iphlpapi.lib`) | `AegisWarp.OperatingSystems` (`LibraryImport`) | Best interface lookup, IPv6 enable/disable, adapter metrics, Weak Host policy helpers |
+| `wireguard.dll` (WireGuardNT) | Stock, signed driver API | `AegisWarp.Engines.Tunnel` (`WireGuardNtNative.TryLoad`) | WireGuardNT kernel tunnel when the driver is installed (optional) |
+| `aegis_dpi_engine.dll` | Rust (`cdylib`, `extern "C"`) | **None** — no `LibraryImport` call site | Built and staged in `App\` (currently via `cargo test`); the DPI-bypass / encrypted-DNS data plane is implemented in managed C# (`TransparentDpiBypassProxy`) and the Rust engine is staged for a future native data plane |
+| `aegis_tunnel_core` | Go module | **None** — no C-shared build, no `LibraryImport` call site | `go vet` / `go test` only; not shipped. The WireGuard / AmneziaWG-obfuscated / MASQUE / Stealth transports are implemented in managed C# (`TunnelTransports`) inside `AegisWarp.exe --service` |
 
 Every `[DllImport]` / `[LibraryImport]` targeting an AegisWarp or shipped native DLL is verified by an automated PE export table check in CI (`0` missing exports).
 

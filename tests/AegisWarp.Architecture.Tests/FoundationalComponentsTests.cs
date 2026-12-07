@@ -95,4 +95,43 @@ public sealed class FoundationalComponentsTests
         Assert.Equal(OperatingModeIpc.SmartHybrid, mapper.Map<OperatingMode, OperatingModeIpc>(OperatingMode.SmartHybrid));
         Assert.Equal(TunnelStatus.Connected, mapper.Map<TunnelStatusIpc, TunnelStatus>(TunnelStatusIpc.Connected));
     }
+
+    [Fact]
+    public void AegisSettingsMapper_RoundTripsAutoReconnectSettingsAndClamps()
+    {
+        var builder = new ContainerBuilder();
+        builder
+            .RegisterAssemblyModule<EntityMappingModule>()
+            .RegisterAssemblyModule<ProcessCommunicationEntityMappingModule>();
+        using IContainer container = builder.Build();
+
+        var toIpc = container.Resolve<IMapper<AegisSettings, MainSettingsIpcEntity>>();
+        var fromIpc = container.Resolve<IMapper<MainSettingsIpcEntity, AegisSettings>>();
+
+        var settings = new AegisSettings
+        {
+            AutoReconnect = false,
+            AutoReconnectMaxAttempts = 7,
+            AutoReconnectDelaySeconds = 12,
+        };
+
+        MainSettingsIpcEntity ipc = toIpc.Map(settings);
+        Assert.False(ipc.AutoReconnect);
+        Assert.Equal(7, ipc.AutoReconnectMaxAttempts);
+        Assert.Equal(12, ipc.AutoReconnectDelaySeconds);
+
+        AegisSettings roundTripped = fromIpc.Map(ipc);
+        Assert.False(roundTripped.AutoReconnect);
+        Assert.Equal(7, roundTripped.AutoReconnectMaxAttempts);
+        Assert.Equal(12, roundTripped.AutoReconnectDelaySeconds);
+
+        // Out-of-range values from an older/foreign client are clamped, not trusted.
+        AegisSettings clamped = fromIpc.Map(new MainSettingsIpcEntity
+        {
+            AutoReconnectMaxAttempts = 999,
+            AutoReconnectDelaySeconds = -5,
+        });
+        Assert.Equal(20, clamped.AutoReconnectMaxAttempts);
+        Assert.Equal(0, clamped.AutoReconnectDelaySeconds);
+    }
 }

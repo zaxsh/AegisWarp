@@ -50,8 +50,7 @@ internal static class NrptWatchdogModeRunner
 
         if (force)
         {
-            DeleteAegisWarpNrptRules(hive, subKeyPath);
-            return 0;
+            return DeleteRulesOrReportFailure(hive, subKeyPath);
         }
 
         if (pid.HasValue)
@@ -66,11 +65,38 @@ internal static class NrptWatchdogModeRunner
                 // Target process already exited before watchdog attached.
             }
 
-            DeleteAegisWarpNrptRules(hive, subKeyPath);
-            return 0;
+            return DeleteRulesOrReportFailure(hive, subKeyPath);
         }
 
         return 1;
+    }
+
+    /// <summary>
+    /// Deletes the AegisWarp NRPT rules, converting any access failure into a clean
+    /// diagnostic and a stable exit code instead of an unhandled exception. The
+    /// scheduled boot task runs as LocalSystem, so the access-denied path is only hit
+    /// when an operator runs the watchdog by hand without elevation.
+    /// Exit codes: 0 = cleaned, 5 = access denied (elevation required), 3 = other registry failure.
+    /// </summary>
+    private static int DeleteRulesOrReportFailure(RegistryHive hive, string subKeyPath)
+    {
+        try
+        {
+            DeleteAegisWarpNrptRules(hive, subKeyPath);
+            return 0;
+        }
+        catch (Exception ex) when (ex is System.Security.SecurityException or UnauthorizedAccessException)
+        {
+            Console.Error.WriteLine(
+                $"[Watchdog] Access denied while deleting NRPT rules under {hive}\\{subKeyPath}: {ex.Message} " +
+                "Run --watchdog from an elevated prompt (the AegisWarpNrptRecovery boot task runs as LocalSystem).");
+            return 5;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            Console.Error.WriteLine($"[Watchdog] Failed to delete NRPT rules under {hive}\\{subKeyPath}: {ex.Message}");
+            return 3;
+        }
     }
 
     internal static int DeleteAegisWarpNrptRules(RegistryHive hive = RegistryHive.LocalMachine, string subKeyPath = DefaultNrptRegistryPath)

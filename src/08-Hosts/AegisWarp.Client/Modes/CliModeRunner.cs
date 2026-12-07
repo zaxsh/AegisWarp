@@ -18,6 +18,15 @@ internal static class CliModeRunner
     public static async Task<int> RunAsync(string[] args)
     {
         ConsoleAttachHelper.AttachParentConsoleIfInteractive();
+
+        // Help is a successful invocation: `--cli --help`, `--cli -h` and `--cli <cmd> --help`
+        // print the usage text and exit 0. It must be handled before any pipe connection work.
+        if (IsHelpRequest(args))
+        {
+            PrintUsage();
+            return 0;
+        }
+
         NativeBootstrap.Initialize(typeof(NativeBootstrap).Assembly);
 
         try
@@ -180,6 +189,9 @@ internal static class CliModeRunner
                         PreferredProtocol = options.Protocol,
                         NetShieldLevel = (int)options.NetShield,
                         KillSwitchMode = options.KillSwitchMode,
+                        AutoReconnect = options.AutoReconnect,
+                        AutoReconnectMaxAttempts = options.AutoReconnectMaxAttempts,
+                        AutoReconnectDelaySeconds = options.AutoReconnectDelaySeconds,
                     },
                 }, new CallOptions(cancellationToken: ct));
 
@@ -259,6 +271,12 @@ internal static class CliModeRunner
         }
     }
 
+    private static bool IsHelpRequest(string[] args)
+        => args.Any(arg => string.Equals(arg, "--help", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(arg, "-h", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(arg, "help", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(arg, "/?", StringComparison.OrdinalIgnoreCase));
+
     private static bool TryParseArgs(string[] args, out CliOptions? options, out string? error)
     {
         options = null;
@@ -275,6 +293,9 @@ internal static class CliModeRunner
         bool removePermanentKs = true;
         bool skipSystemProxy = false;
         bool keepSystemProxy = false;
+        bool autoReconnect = true;
+        int autoReconnectMaxAttempts = 5;
+        int autoReconnectDelaySeconds = 5;
         int watchCount = 0;
 
         var positional = new List<string>();
@@ -333,6 +354,23 @@ internal static class CliModeRunner
                     if (i + 1 >= args.Length || !int.TryParse(args[++i], out watchCount) || watchCount < 0)
                     {
                         error = "Invalid --count value.";
+                        return false;
+                    }
+                    break;
+                case "--no-auto-reconnect":
+                    autoReconnect = false;
+                    break;
+                case "--auto-reconnect-attempts":
+                    if (i + 1 >= args.Length || !int.TryParse(args[++i], out autoReconnectMaxAttempts) || autoReconnectMaxAttempts < 0 || autoReconnectMaxAttempts > 20)
+                    {
+                        error = "Invalid --auto-reconnect-attempts value (0-20).";
+                        return false;
+                    }
+                    break;
+                case "--auto-reconnect-delay":
+                    if (i + 1 >= args.Length || !int.TryParse(args[++i], out autoReconnectDelaySeconds) || autoReconnectDelaySeconds < 0 || autoReconnectDelaySeconds > 60)
+                    {
+                        error = "Invalid --auto-reconnect-delay value (0-60 seconds).";
                         return false;
                     }
                     break;
@@ -406,6 +444,9 @@ internal static class CliModeRunner
             removePermanentKs,
             skipSystemProxy,
             keepSystemProxy,
+            autoReconnect,
+            autoReconnectMaxAttempts,
+            autoReconnectDelaySeconds,
             watchCount,
             overrideDomain,
             domainOverride);
@@ -418,6 +459,8 @@ internal static class CliModeRunner
         Console.WriteLine("  status | connect | disconnect | watch | mode <Mode> | override <domain> <Override> | traffic | restore");
         Console.WriteLine("  [--no-system-proxy] do not apply the user HKCU WinINET proxy while connected");
         Console.WriteLine("  [--keep-system-proxy] leave the user HKCU WinINET proxy in place after the command exits");
+        Console.WriteLine("  [--no-auto-reconnect] do not retry automatically when the connection fails");
+        Console.WriteLine("  [--auto-reconnect-attempts <0-20>] [--auto-reconnect-delay <0-60 sec>] automatic reconnect tuning for 'connect'");
     }
 
     private sealed record CliOptions(
@@ -433,6 +476,9 @@ internal static class CliModeRunner
         bool RemovePermanentKillSwitch,
         bool SkipSystemProxy,
         bool KeepSystemProxy,
+        bool AutoReconnect,
+        int AutoReconnectMaxAttempts,
+        int AutoReconnectDelaySeconds,
         int WatchCount,
         string? OverrideDomain,
         DomainRouteOverrideIpc DomainOverride);

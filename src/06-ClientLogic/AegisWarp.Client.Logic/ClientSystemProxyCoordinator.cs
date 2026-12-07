@@ -32,14 +32,21 @@ public sealed class ClientSystemProxyCoordinator(
             return;
         }
 
-        if (message.LocalProxyPort > 0 &&
+        // The proxy is only meaningful while an active session owns a local listener.
+        // Every other transition (Probing/Connecting after a mode switch, Disconnecting,
+        // Disconnected, RecoveryRequired, or a Connected report without a proxy port) must
+        // revert it: leaving HKCU pointing at a port nobody listens on breaks the user's
+        // browsers instead of protecting them.
+        bool applyProxy = message.LocalProxyPort > 0 &&
             connectionManager.IsConnectedToService &&
-            message.Status is TunnelStatus.Connected or TunnelStatus.Degraded or TunnelStatus.Failover)
+            message.Status is TunnelStatus.Connected or TunnelStatus.Degraded or TunnelStatus.Failover;
+
+        if (applyProxy)
         {
             int port = message.LocalProxyPort;
             _ = RunSerializedAsync(() => systemProxy.ApplyLocalProxyAsync("127.0.0.1", port));
         }
-        else if (message.Status is TunnelStatus.Disconnecting or TunnelStatus.Disconnected)
+        else
         {
             _ = RunSerializedAsync(RestoreProxyAsync);
         }

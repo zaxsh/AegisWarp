@@ -20,11 +20,12 @@ Requires 7-Zip (7z.exe) on the build machine. The small self-extraction stub
 (7zSD.sfx) is downloaded once into out\installer\tools and cached there.
 
 .EXAMPLE
-powershell -NoProfile -ExecutionPolicy Bypass -File installer\build-universal-setup.ps1 -Version 0.1.0
+powershell -NoProfile -ExecutionPolicy Bypass -File installer\build-universal-setup.ps1
+(the version defaults to Directory.Build.props; pass -Version to override)
 #>
 [CmdletBinding()]
 param(
-[string]$Version = '0.1.0',
+[string]$Version = '',
 [ValidateSet('Debug', 'Release')]
 [string]$Configuration = 'Release',
 [string]$SourceZip = '',
@@ -41,6 +42,11 @@ $ErrorActionPreference = 'Stop'
 
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 $InstallerDir = $PSScriptRoot
+
+if ([string]::IsNullOrWhiteSpace($Version)) {
+[xml]$BuildProps = Get-Content -LiteralPath (Join-Path $RepoRoot 'Directory.Build.props')
+$Version = [string]$BuildProps.Project.PropertyGroup.Version
+}
 
 if ([string]::IsNullOrWhiteSpace($SourceZip)) {
 $SourceZip = Join-Path $RepoRoot ("out\package\AegisWarp-v{0}-win-x64.zip" -f $Version)

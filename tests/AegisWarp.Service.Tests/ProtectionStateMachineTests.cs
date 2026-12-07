@@ -212,7 +212,9 @@ public sealed class ProtectionStateMachineTests
         var (fsm, transitions, _, _, _) = CreateFsm(driver);
         using var _ = fsm;
 
-        await fsm.RequestConnectAsync(new AegisSettings());
+        // Automatic reconnect is exercised by its own tests; here retries are disabled so
+        // the single-attempt transition sequence can be asserted exactly.
+        await fsm.RequestConnectAsync(new AegisSettings { AutoReconnect = false });
 
         Assert.Equal([TunnelStatus.Probing, TunnelStatus.Disconnected], transitions);
         Assert.Equal(ProtectionError.EndpointProbeFailed, fsm.CurrentSnapshot.Error);
@@ -249,7 +251,8 @@ public sealed class ProtectionStateMachineTests
         var (fsm, transitions, _, _, _) = CreateFsm(driver);
         using var _ = fsm;
 
-        await fsm.RequestConnectAsync(new AegisSettings());
+        // Retries disabled: see ProbeFailure_ReturnsToDisconnectedWithError.
+        await fsm.RequestConnectAsync(new AegisSettings { AutoReconnect = false });
 
         Assert.Equal(
             [TunnelStatus.Probing, TunnelStatus.Connecting, TunnelStatus.Failover, TunnelStatus.Disconnecting, TunnelStatus.Disconnected],
@@ -612,6 +615,134 @@ public sealed class ProtectionStateMachineTests
         public NetworkTraffic GetCurrentTraffic() => new(0, 0, DateTime.UtcNow);
     }
 
+    /// <summary>
+    /// Driver whose probe fails a configurable number of times before succeeding, used to
+    /// prove the automatic-reconnect loop retries a failed user-initiated connect.
+    /// </summary>
+    private sealed class FlakyProbeDriver : IProtectionEngineDriver
+    {
+        public int ProbeCalls { get; private set; }
+        public int FailuresBeforeSuccess { get; set; }
+
+        public Task<EngineProbeOutcome> ProbeAsync(AegisSettings settings, CancellationToken ct)
+        {
+            ProbeCalls++;
+            if (ProbeCalls <= FailuresBeforeSuccess)
+            {
+                return Task.FromResult(new EngineProbeOutcome(
+                    Succeeded: false,
+                    EndpointIp: string.Empty,
+                    EndpointPort: 0,
+                    SelectedProtocol: settings.PreferredProtocol,
+                    Error: ProtectionError.EndpointProbeFailed,
+                    ErrorMessage: "Simulated transient probe failure."));
+            }
+
+            return Task.FromResult(new EngineProbeOutcome(
+                Succeeded: true,
+                EndpointIp: "162.159.192.1",
+                EndpointPort: 2408,
+                SelectedProtocol: TransportProtocol.WireGuardUdp));
+        }
+
+        public Task<EngineConnectOutcome> ConnectAsync(AegisSettings settings, EngineProbeOutcome probe, CancellationToken ct)
+            => Task.FromResult(new EngineConnectOutcome(true, false, TransportProtocol.WireGuardUdp, 1420, LocalProxyPort: 10808));
+
+        public Task<EngineConnectOutcome> FailoverAsync(AegisSettings settings, EngineProbeOutcome probe, CancellationToken ct)
+            => Task.FromResult(new EngineConnectOutcome(true, false, TransportProtocol.StealthTls, 1280));
+
+        public Task ApplySettingsAsync(AegisSettings settings, CancellationToken ct) => Task.CompletedTask;
+
+        public Task DisconnectAsync(CancellationToken ct) => Task.CompletedTask;
+
+        public NetworkTraffic GetCurrentTraffic() => new(0, 0, DateTime.UtcNow);
+    }
+
+    private static AegisSettings ReconnectTestSettings(bool autoReconnect = true, int maxAttempts = 5, int delaySeconds = 0) => new()
+    {
+        Mode = OperatingMode.SmartHybrid,
+        AutoReconnect = autoReconnect,
+        AutoReconnectMaxAttempts = maxAttempts,
+        AutoReconnectDelaySeconds = delaySeconds,
+    };
+
+    [Fact]
+    public async Task AutoReconnect_RetriesAfterFailedProbeUntilConnected()
+    {
+        var driver = new FlakyProbeDriver { FailuresBeforeSuccess = 2 };
+        var (fsm, _, _, _, _) = CreateFsm(driver);
+        using var _ = fsm;
+
+        await fsm.RequestConnectAsync(ReconnectTestSettings());
+
+        Assert.Equal(TunnelStatus.Connected, fsm.CurrentSnapshot.Status);
+        Assert.Equal(3, driver.ProbeCalls);
+    }
+
+    [Fact]
+    public async Task AutoReconnectDisabled_DoesNotRetryAfterFailedProbe()
+    {
+        var driver = new FlakyProbeDriver { FailuresBeforeSuccess = 2 };
+        var (fsm, _, _, _, _) = CreateFsm(driver);
+        using var _ = fsm;
+
+        await fsm.RequestConnectAsync(ReconnectTestSettings(autoReconnect: false));
+
+        Assert.Equal(TunnelStatus.Disconnected, fsm.CurrentSnapshot.Status);
+        Assert.Equal(1, driver.ProbeCalls);
+    }
+
+    [Fact]
+    public async Task AutoReconnect_StopsAfterMaxAttempts()
+    {
+        var driver = new FlakyProbeDriver { FailuresBeforeSuccess = int.MaxValue };
+        var (fsm, _, _, _, _) = CreateFsm(driver);
+        using var _ = fsm;
+
+        await fsm.RequestConnectAsync(ReconnectTestSettings(maxAttempts: 3));
+
+        Assert.Equal(TunnelStatus.Disconnected, fsm.CurrentSnapshot.Status);
+        Assert.Equal(4, driver.ProbeCalls); // initial attempt + 3 retries
+    }
+
+    [Fact]
+    public async Task AutoReconnect_PendingRetryIsCancelledByExplicitDisconnect()
+    {
+        var driver = new FlakyProbeDriver { FailuresBeforeSuccess = int.MaxValue };
+        var (fsm, _, _, _, _) = CreateFsm(driver);
+        using var _ = fsm;
+
+        // A long retry delay gives the disconnect a deterministic window to land in:
+        // the first attempt fails, the FSM waits 60 s before retrying, and the explicit
+        // disconnect must cancel that wait instead of letting the retry fire later.
+        Task connectTask = fsm.RequestConnectAsync(ReconnectTestSettings(maxAttempts: 5, delaySeconds: 60));
+        await Task.Delay(200);
+
+        await fsm.RequestDisconnectAsync();
+        await connectTask;
+
+        Assert.Equal(TunnelStatus.Disconnected, fsm.CurrentSnapshot.Status);
+        Assert.Equal(1, driver.ProbeCalls);
+    }
+
+    [Fact]
+    public async Task AutoReconnect_DoesNotResurrectAfterManualDisconnect()
+    {
+        var driver = new FlakyProbeDriver { FailuresBeforeSuccess = 0 };
+        var (fsm, _, _, _, _) = CreateFsm(driver);
+        using var _ = fsm;
+
+        await fsm.RequestConnectAsync(ReconnectTestSettings());
+        Assert.Equal(TunnelStatus.Connected, fsm.CurrentSnapshot.Status);
+        int probesAfterConnect = driver.ProbeCalls;
+
+        await fsm.RequestDisconnectAsync();
+        await Task.Delay(100);
+
+        Assert.Equal(TunnelStatus.Disconnected, fsm.CurrentSnapshot.Status);
+        Assert.Equal(probesAfterConnect, driver.ProbeCalls);
+    }
+
     [Fact]
     public async Task NonElevationWfpFailureDuringConnect_CleansUpDriverAndReportsFirewallError()
     {
@@ -622,6 +753,7 @@ public sealed class ProtectionStateMachineTests
         {
             Mode = OperatingMode.FullAnycastPrivacy,
             KillSwitch = KillSwitchMode.Dynamic,
+            AutoReconnect = false,
         });
 
         Assert.Equal(TunnelStatus.Disconnected, fsm.CurrentSnapshot.Status);

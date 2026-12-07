@@ -1,11 +1,23 @@
 param(
-    [string]$Version = "0.1.0",
+    [string]$Version = "",
     [ValidateSet("Debug", "Release")]
     [string]$Configuration = "Release"
 )
 
 $ErrorActionPreference = "Stop"
 $RepoRoot = Split-Path -Parent $PSScriptRoot
+
+# The package version is derived from Directory.Build.props unless the caller
+# overrides it, so the archive name can never drift from the binaries' metadata.
+if ([string]::IsNullOrWhiteSpace($Version)) {
+    $BuildPropsPath = Join-Path $RepoRoot "Directory.Build.props"
+    [xml]$BuildProps = Get-Content -LiteralPath $BuildPropsPath
+    $Version = [string]$BuildProps.Project.PropertyGroup.Version
+}
+
+if ($Version -notmatch '^\d+\.\d+\.\d+$') {
+    throw "Invalid package version '$Version'. Expected a three-part numeric version such as 0.1.3."
+}
 
 & (Join-Path $PSScriptRoot "build.ps1") -Configuration $Configuration
 if ($LASTEXITCODE -ne 0) { throw "Solution build failed." }
@@ -18,6 +30,12 @@ $AppExe = Join-Path $AppSource "AegisWarp.exe"
 if (-not (Test-Path $AppExe)) {
     throw "Expected unified executable at '$AppExe'."
 }
+
+$FileVersion = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($AppExe).FileVersion
+if ([string]::IsNullOrWhiteSpace($FileVersion) -or -not $FileVersion.StartsWith($Version + ".", [System.StringComparison]::Ordinal)) {
+    throw "App\AegisWarp.exe reports FileVersion '$FileVersion' but the package version is '$Version'. Bump Directory.Build.props (Version/AssemblyVersion/FileVersion) and rebuild."
+}
+Write-Host "Packaging AegisWarp $Version (binary FileVersion $FileVersion)." -ForegroundColor DarkGray
 
 $PackageDir = Join-Path $RepoRoot "out\package"
 New-Item -ItemType Directory -Path $PackageDir -Force | Out-Null

@@ -42,6 +42,16 @@ public sealed class ProtectionStateMachine : IProtectionStateMachine
     private EngineProbeOutcome? _lastProbe;
     private bool _keepPermanentKillSwitch;
 
+    // Automatic reconnect bookkeeping. `_connectionDesired` is set by an explicit
+    // connect request and cleared by any explicit disconnect/restore, so the retry
+    // loop can never resurrect a session the user just closed. `_reconnectAttempt`
+    // counts attempts within the current user-initiated connect sequence and is
+    // reset by every new explicit connect.
+    private bool _connectionDesired;
+    private int _reconnectAttempt;
+    private const int MaxAutoReconnectAttemptsCeiling = 20;
+    private const int MaxAutoReconnectDelaySecondsCeiling = 60;
+
     // Monotonic counter bumped by every state-mutating operation while the transition
     // gate is held. An operation that releases the gate and then resumes (for example
     // the session re-establishment after a mode switch) re-validates the counter it
@@ -131,7 +141,7 @@ public sealed class ProtectionStateMachine : IProtectionStateMachine
             _transitionGate.Release();
         }
 
-        await RunConnectionSequenceAsync(settings, sessionToken, ct);
+        await RunConnectWithAutoReconnectAsync(settings, sessionToken, ct);
     }
 
     /// <summary>
@@ -150,6 +160,10 @@ public sealed class ProtectionStateMachine : IProtectionStateMachine
 
         _settings = settings;
         _keepPermanentKillSwitch = false;
+        _connectionDesired = true;
+        // NOTE: _reconnectAttempt is intentionally NOT reset here. The auto-reconnect
+        // loop reuses this method for every retry and owns the counter; resetting it
+        // here would make the attempt limit unreachable.
         _sessionCts?.Cancel();
         _sessionCts?.Dispose();
         _sessionCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -172,7 +186,13 @@ public sealed class ProtectionStateMachine : IProtectionStateMachine
         return sessionToken;
     }
 
-    private async Task RunConnectionSequenceAsync(AegisSettings settings, CancellationToken sessionToken, CancellationToken ct)
+    /// <summary>
+    /// Runs one probe/connect/failover attempt. Returns <c>true</c> only when a protected
+    /// session was actually established (Connected, or Degraded because a requested kill
+    /// switch could not be enforced without elevation). Caller (the auto-reconnect loop)
+    /// treats <c>false</c> as "the attempt failed; retry if desired and allowed".
+    /// </summary>
+    private async Task<bool> RunConnectionSequenceAsync(AegisSettings settings, CancellationToken sessionToken, CancellationToken ct)
     {
         try
         {
@@ -197,7 +217,7 @@ public sealed class ProtectionStateMachine : IProtectionStateMachine
                     _transitionGate.Release();
                 }
 
-                return;
+                return false;
             }
 
             await _transitionGate.WaitAsync(sessionToken);
@@ -205,7 +225,7 @@ public sealed class ProtectionStateMachine : IProtectionStateMachine
             {
                 if (_snapshot.Status != TunnelStatus.Probing)
                 {
-                    return;
+                    return _snapshot.Status is TunnelStatus.Connected or TunnelStatus.Degraded;
                 }
 
                 _lastProbe = probe;
@@ -246,13 +266,12 @@ public sealed class ProtectionStateMachine : IProtectionStateMachine
                     _transitionGate.Release();
                 }
 
-                return;
+                return _snapshot.Status is TunnelStatus.Connected or TunnelStatus.Degraded;
             }
 
             if (connect.TransportBlocked)
             {
-                await RunFailoverSequenceAsync(settings, probe, sessionToken);
-                return;
+                return await RunFailoverSequenceAsync(settings, probe, sessionToken);
             }
 
             await _transitionGate.WaitAsync(CancellationToken.None);
@@ -272,14 +291,18 @@ public sealed class ProtectionStateMachine : IProtectionStateMachine
             {
                 _transitionGate.Release();
             }
+
+            return false;
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
             _logger.Info("FSM", "Connection sequence canceled by disconnect request.");
+            return false;
         }
         catch (OperationCanceledException)
         {
             await RequestDisconnectAsync(keepPermanentKillSwitch: false, CancellationToken.None);
+            return false;
         }
         catch (Exception ex)
         {
@@ -321,7 +344,138 @@ public sealed class ProtectionStateMachine : IProtectionStateMachine
             {
                 _transitionGate.Release();
             }
+
+            return false;
         }
+    }
+
+    /// <summary>
+    /// Drives the initial attempt plus the bounded automatic-reconnect retries for a
+    /// user-initiated connect. Retries only happen while the user still wants a
+    /// connection (<see cref="_connectionDesired"/>, cleared by disconnect/restore) and
+    /// the settings allow them. The wait between attempts uses exponential backoff and
+    /// is cancellable through both the caller's token and the session token, so an
+    /// explicit disconnect interrupts a pending retry immediately.
+    /// </summary>
+    private async Task RunConnectWithAutoReconnectAsync(AegisSettings settings, CancellationToken sessionToken, CancellationToken ct)
+    {
+        // A fresh user-initiated connect sequence always starts with a clean retry budget.
+        _reconnectAttempt = 0;
+
+        if (await RunConnectionSequenceAsync(settings, sessionToken, ct))
+        {
+            _reconnectAttempt = 0;
+            return;
+        }
+
+        int maxAttempts = Math.Clamp(settings.AutoReconnectMaxAttempts, 0, MaxAutoReconnectAttemptsCeiling);
+        int baseDelaySeconds = Math.Clamp(settings.AutoReconnectDelaySeconds, 0, MaxAutoReconnectDelaySecondsCeiling);
+        if (!settings.AutoReconnect || maxAttempts == 0)
+        {
+            return;
+        }
+
+        while (true)
+        {
+            // Capture the operation version once, before the first wait. External
+            // operations (disconnect, mode switch, restore) bump it and must abort the
+            // loop; our own retry attempts also bump it inside BeginConnectionCoreAsync,
+            // so each attempt re-captures it after the gate-held revalidation below.
+            long observedVersion;
+            await _transitionGate.WaitAsync(CancellationToken.None);
+            try
+            {
+                observedVersion = _operationVersion;
+                if (!_connectionDesired || _snapshot.Status != TunnelStatus.Disconnected)
+                {
+                    return;
+                }
+            }
+            finally
+            {
+                _transitionGate.Release();
+            }
+
+            if (ct.IsCancellationRequested || sessionToken.IsCancellationRequested)
+            {
+                return;
+            }
+
+            if (_reconnectAttempt >= maxAttempts)
+            {
+                _logger.Info("FSM", $"Automatic reconnect exhausted after {maxAttempts} attempt(s); remaining disconnected until the next explicit connect.");
+                return;
+            }
+
+            _reconnectAttempt++;
+            TimeSpan delay = ComputeReconnectDelay(baseDelaySeconds, _reconnectAttempt);
+            _logger.Info("FSM", $"Automatic reconnect attempt {_reconnectAttempt}/{maxAttempts} in {delay.TotalSeconds:0.#} s.");
+            if (delay > TimeSpan.Zero)
+            {
+                try
+                {
+                    using var delayCts = CancellationTokenSource.CreateLinkedTokenSource(ct, sessionToken);
+                    await Task.Delay(delay, delayCts.Token);
+                }
+                catch (OperationCanceledException)
+                {
+                    return;
+                }
+            }
+
+            if (ct.IsCancellationRequested || sessionToken.IsCancellationRequested)
+            {
+                return;
+            }
+
+            // Re-enter the gate: a disconnect or mode change that landed during the wait
+            // bumped the operation version (or cleared the desired flag), in which case
+            // this stale retry must not start a new probe.
+            CancellationToken attemptToken;
+            await _transitionGate.WaitAsync(CancellationToken.None);
+            try
+            {
+                if (!_connectionDesired || _operationVersion != observedVersion)
+                {
+                    return;
+                }
+
+                // BeginConnectionCoreAsync replaces _sessionCts (and cancels the previous
+                // token), so the retry must continue with the token it returns; reusing
+                // the cancelled sessionToken would make the next probe observe a
+                // cancelled token and the loop would stop after a single retry.
+                attemptToken = await BeginConnectionCoreAsync(settings, CancellationToken.None);
+                sessionToken = attemptToken;
+            }
+            finally
+            {
+                _transitionGate.Release();
+            }
+
+            if (await RunConnectionSequenceAsync(settings, attemptToken, ct))
+            {
+                _reconnectAttempt = 0;
+                return;
+            }
+        }
+    }
+
+    private static TimeSpan ComputeReconnectDelay(int baseDelaySeconds, int attempt)
+    {
+        if (baseDelaySeconds <= 0)
+        {
+            return TimeSpan.Zero;
+        }
+
+        // Exponential backoff (base, 2x, 4x, ...) with a 60 s ceiling, computed without
+        // overflow: the doubling stops as soon as the ceiling is reached.
+        long seconds = baseDelaySeconds;
+        for (int i = 1; i < attempt && seconds < MaxAutoReconnectDelaySecondsCeiling; i++)
+        {
+            seconds = Math.Min(seconds * 2, MaxAutoReconnectDelaySecondsCeiling);
+        }
+
+        return TimeSpan.FromSeconds(seconds);
     }
 
     public async Task RequestDisconnectAsync(bool keepPermanentKillSwitch = false, CancellationToken ct = default)
@@ -330,6 +484,10 @@ public sealed class ProtectionStateMachine : IProtectionStateMachine
         try
         {
             _operationVersion++;
+            // An explicit disconnect cancels any pending automatic-reconnect wait and
+            // must never be overridden by a stale retry.
+            _connectionDesired = false;
+            _reconnectAttempt = 0;
             await DisconnectCoreAsync(keepPermanentKillSwitch, ct);
         }
         finally
@@ -400,7 +558,7 @@ public sealed class ProtectionStateMachine : IProtectionStateMachine
             _transitionGate.Release();
         }
 
-        await RunConnectionSequenceAsync(updated, sessionToken, CancellationToken.None);
+        await RunConnectWithAutoReconnectAsync(updated, sessionToken, CancellationToken.None);
     }
 
     /// <summary>
@@ -581,6 +739,10 @@ public sealed class ProtectionStateMachine : IProtectionStateMachine
         try
         {
             _operationVersion++;
+            // Restore is an explicit "go back to a clean, unprotected state" request:
+            // it must cancel any pending automatic-reconnect retry.
+            _connectionDesired = false;
+            _reconnectAttempt = 0;
             if (_snapshot.Status == TunnelStatus.RecoveryRequired)
             {
                 _keepPermanentKillSwitch = !removePermanentKillSwitch;
@@ -641,14 +803,18 @@ public sealed class ProtectionStateMachine : IProtectionStateMachine
         });
     }
 
-    private async Task RunFailoverSequenceAsync(AegisSettings settings, EngineProbeOutcome probe, CancellationToken ct)
+    /// <summary>
+    /// Runs the backup-transport failover after a transport block. Returns <c>true</c>
+    /// when the backup session was established (Connected/Degraded).
+    /// </summary>
+    private async Task<bool> RunFailoverSequenceAsync(AegisSettings settings, EngineProbeOutcome probe, CancellationToken ct)
     {
         await _transitionGate.WaitAsync(ct);
         try
         {
             if (_snapshot.Status != TunnelStatus.Connecting)
             {
-                return;
+                return _snapshot.Status is TunnelStatus.Connected or TunnelStatus.Degraded;
             }
 
             await FireAndApplyAsync(ProtectionTrigger.TransportBlocked, ct);
@@ -664,7 +830,7 @@ public sealed class ProtectionStateMachine : IProtectionStateMachine
         {
             if (_snapshot.Status != TunnelStatus.Failover)
             {
-                return;
+                return _snapshot.Status is TunnelStatus.Connected or TunnelStatus.Degraded;
             }
 
             if (outcome.Succeeded)
@@ -677,17 +843,17 @@ public sealed class ProtectionStateMachine : IProtectionStateMachine
                     ErrorMessage = null,
                 };
                 await FireAndApplyAsync(ProtectionTrigger.BackupTransportConnected, CancellationToken.None);
+                return _snapshot.Status is TunnelStatus.Connected or TunnelStatus.Degraded;
             }
-            else
+
+            _snapshot = _snapshot with
             {
-                _snapshot = _snapshot with
-                {
-                    Error = outcome.Error,
-                    ErrorMessage = outcome.ErrorMessage,
-                };
-                await FireAndApplyAsync(ProtectionTrigger.AllTransportsFailed, CancellationToken.None);
-                await DisconnectCleanupCoreAsync(CancellationToken.None);
-            }
+                Error = outcome.Error,
+                ErrorMessage = outcome.ErrorMessage,
+            };
+            await FireAndApplyAsync(ProtectionTrigger.AllTransportsFailed, CancellationToken.None);
+            await DisconnectCleanupCoreAsync(CancellationToken.None);
+            return false;
         }
         finally
         {

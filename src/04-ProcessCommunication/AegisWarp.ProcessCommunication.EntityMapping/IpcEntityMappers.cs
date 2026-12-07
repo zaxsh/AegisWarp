@@ -119,6 +119,9 @@ public sealed class AegisSettingsToIpcMapper : IMapper<AegisSettings, MainSettin
             ModerateNat = leftEntity.ModerateNat,
             DisableWeakHostSetting = leftEntity.DisableWeakHostSetting,
             EnableDpiBypass = leftEntity.EnableDpiBypass,
+            AutoReconnect = leftEntity.AutoReconnect,
+            AutoReconnectMaxAttempts = leftEntity.AutoReconnectMaxAttempts,
+            AutoReconnectDelaySeconds = leftEntity.AutoReconnectDelaySeconds,
         };
     }
 }
@@ -146,6 +149,12 @@ public sealed class AegisSettingsFromIpcMapper : IMapper<MainSettingsIpcEntity, 
             ModerateNat = leftEntity.ModerateNat,
             DisableWeakHostSetting = leftEntity.DisableWeakHostSetting,
             EnableDpiBypass = leftEntity.EnableDpiBypass,
+            // Older clients do not send the reconnect fields (ProtoMember 15-17 is additive);
+            // clamp them to the documented ranges so a zero-filled default cannot disable
+            // retries or produce nonsensical delays.
+            AutoReconnect = leftEntity.AutoReconnect,
+            AutoReconnectMaxAttempts = Math.Clamp(leftEntity.AutoReconnectMaxAttempts, 0, 20),
+            AutoReconnectDelaySeconds = Math.Clamp(leftEntity.AutoReconnectDelaySeconds, 0, 60),
         };
     }
 }

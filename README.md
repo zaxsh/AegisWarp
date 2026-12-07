@@ -8,8 +8,8 @@
 
 - **Zero Accounts, Zero Subscriptions, Zero Telemetry:** No login flows, no paywalls, no analytics SDKs, no crash uploaders, and no persistent traffic logs on disk.
 - **3-Engine Adaptive Architecture:**
-  1. **Engine A — Residential-IP Preserving DPI-Bypass & Encrypted DNS:** Local DoH/DoQ/DoT resolver with ECH (`HTTPS` Type 65) support, bogon/poisoned-IP filtering, TLS ClientHello SNI splitting, auto-TTL desync, HTTP Host desync, and QUIC Initial padding (`aegis_dpi_engine`).
-  2. **Engine B — Free Accountless Anycast & Stealth Tunnels:** WireGuardNT / Wintun over anonymous X25519 DPAPI-sealed provisioning, Obfuscated UDP (AmneziaWG-style), MASQUE HTTP/3, Stealth TLS 1.3 (`uTLS` on TCP/443), and BYO config extensibility (`aegis_tunnel_core`).
+  1. **Engine A — Residential-IP Preserving DPI-Bypass & Encrypted DNS:** Local DoH/DoQ/DoT resolver with ECH (`HTTPS` Type 65) support, bogon/poisoned-IP filtering, TLS ClientHello SNI splitting, auto-TTL desync, HTTP Host desync, and QUIC Initial padding (managed `TransparentDpiBypassProxy`; the Rust `aegis_dpi_engine` is staged but not wired yet).
+  2. **Engine B — Free Accountless Anycast & Stealth Tunnels:** WireGuardNT / Wintun over anonymous X25519 DPAPI-sealed provisioning, Obfuscated UDP (AmneziaWG-style), MASQUE HTTP/3, Stealth TLS 1.3 (managed `TunnelTransports`; the Go `aegis_tunnel_core` module is currently test-only and not shipped).
   3. **Engine C — Self-Healing Smart Router:** Preserves your native residential IP for sensitive categories (banking, e-government, payment gateways, anti-cheat gaming, streaming) while escalating blocked or throttled routes automatically and offering 1-click **"Site blocked VPN?"** rescue.
 - **3-Tier Windows Filtering Platform (WFP) Kill Switch & Split Tunneling:** Dynamic session-scoped (`weight=1001`) and Permanent boot-persistent (`weight=1000`) WFP rules with BFE pre-check, DNS leak blocking (port 53 + NRPT lock), IPv6 leak blocking, LAN exemption, and driverless User-Mode WFP Split Tunneling (`AegisWarp.IPFilter.dll` & `AegisWarp.NetworkUtil.dll`).
   - **Resolver permits are narrowed to TCP/UDP 53** and cover *both* the DNS servers the NICs hand out **and** any custom DNS servers configured by the user. A port/protocol-any permit for a well-known resolver (`1.1.1.1`, `8.8.8.8`, `2606:4700:4700::1111`) would otherwise double as an unrestricted bypass for blocked applications on port 443.
@@ -19,6 +19,7 @@
   - **No silent fail-open:** if the kill switch cannot be enforced (for example the client runs in Standalone User Mode without elevation), the session reports `Degraded` with `FirewallApplyFailed` instead of a healthy `Connected`.
 - **Local Radix NetShield:** Reversed-label domain suffix Trie (`< 1 ms` lookup across 100k+ domains) blocking malware, phishing, ads, and trackers locally via Hosts and Adblock Plus lists with SHA-256 verification.
 - **Crash-Safe Network Recovery:** Unified `App\AegisWarp.exe` supports `--watchdog` (process exit watcher + boot scheduled task) and `--restore-internet` to purge WFP filters, NRPT DNS locks, and persisted routes even after hard crashes.
+- **Automatic Reconnect:** A user-initiated connection that fails (probe, connect, or failover) is retried automatically with exponential backoff instead of staying disconnected. It is on by default (5 attempts, 5 s base delay, doubling up to a 60 s ceiling) and can be tuned or disabled in settings or from the CLI; a manual disconnect or network restore cancels a pending retry immediately. See [Automatic Reconnect](#automatic-reconnect) below.
 
 ---
 
@@ -35,12 +36,49 @@
 The kernel service runs as `LocalSystem`, so it cannot write the signed-on user's WinINET proxy
 into `HKCU\...\Internet Settings`. The user-context client owns that setting instead:
 
-- The **GUI/tray client** applies `127.0.0.1:<port>` (`ProxyEnable=1`) when a session reports a local proxy
-  port (`Connected` / `Degraded` / `Failover`), and reverts it on `Disconnected`, on service loss and on shutdown.
+- The **GUI/tray client** applies `127.0.0.1:<port>` (`ProxyEnable=1`) only while the service connection is up
+  and a session reports a local proxy port (`Connected` / `Degraded` / `Failover`). Every other state —
+  `Disconnecting`/`Disconnected`, `Probing`/`Connecting`, `RecoveryRequired`, an error, or a zero port —
+  reverts it, as does service loss and app shutdown.
 - The **`--cli connect`** command does the same for its own lifetime and reverts it when the command ends;
   `--keep-system-proxy` leaves it in place and `--no-system-proxy` skips it.
 
 `--restore-internet` remains the last-resort reset for WFP filters, NRPT locks, routes and the proxy.
+
+---
+
+## Automatic Reconnect
+
+If a **user-initiated** connection fails while probing, connecting, or failing over, the
+service retries it automatically instead of leaving the session disconnected:
+
+| Setting (`AegisSettings`) | CLI flag (`connect`) | Default | Range |
+|---|---|---|---|
+| `AutoReconnect` | `--no-auto-reconnect` (disable) | `true` | on/off |
+| `AutoReconnectMaxAttempts` | `--auto-reconnect-attempts <n>` | `5` | `0`–`20` (0 disables retries) |
+| `AutoReconnectDelaySeconds` | `--auto-reconnect-delay <sec>` | `5` | `0`–`60` |
+
+- The wait before each attempt doubles (base, 2×, 4×, …) up to a **60 s ceiling**; e.g.
+  with defaults the waits are 5 s, 10 s, 20 s, 40 s, 60 s. At most the configured number
+  of attempts is made, after which the session stays disconnected until the next explicit
+  connect.
+- A manual **disconnect** or **restore** cancels a pending retry immediately, and a
+  disconnected session is never resurrected by the retry loop. The retry counter resets
+  on every fresh user-initiated connect and after a successful connection.
+- This covers connection setup failures of a session the user started. It is **not** a
+  watchdog for a crashed client process: after the client restarts it is
+  `AutoConnectOnLaunch`, not this loop, that brings a session up.
+
+```powershell
+# Connect with the defaults (5 attempts, 5 s / 10 s / 20 s / 40 s / 60 s backoff)
+App\AegisWarp.exe --cli connect
+
+# One-shot: fail once, stay disconnected
+App\AegisWarp.exe --cli connect --no-auto-reconnect
+
+# Tune the retry budget
+App\AegisWarp.exe --cli connect --auto-reconnect-attempts 8 --auto-reconnect-delay 3
+```
 
 ---
 
@@ -54,7 +92,7 @@ powershell -ExecutionPolicy Bypass -File scripts\build.ps1
 powershell -ExecutionPolicy Bypass -File scripts\test.ps1
 
 # Create Release x64 archive + SHA256SUMS.txt in out\package\
-powershell -ExecutionPolicy Bypass -File scripts\package.ps1 -Version 0.1.0 -Configuration Release
+powershell -ExecutionPolicy Bypass -File scripts\package.ps1 -Configuration Release  # version from Directory.Build.props
 ```
 
 `App\AegisWarp.exe` is the single unified executable for every mode:
@@ -63,9 +101,9 @@ powershell -ExecutionPolicy Bypass -File scripts\package.ps1 -Version 0.1.0 -Con
 - `--cli <command>`: Command-line control interface
 - `--watchdog`: Crash-safe NRPT DNS lock recovery watchdog
 - `--restore-internet`: Standalone WFP/NRPT/route/proxy reset
-- `--tunnel-worker`: Standalone tunnel worker mode
+- `--tunnel-worker`: Reserved worker-host scaffold — starts an empty host, carries no traffic (the real data plane is inside `--service`)
 
-See [docs/BUILD.md](docs/BUILD.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), and [docs/SECURITY.md](docs/SECURITY.md) for detailed engineering documentation.
+See [docs/BUILD.md](docs/BUILD.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/SECURITY.md](docs/SECURITY.md), [docs/OPERATIONS.md](docs/OPERATIONS.md) (service install, kill-switch validation, signing) and [docs/RELEASE_NOTES.md](docs/RELEASE_NOTES.md) for detailed engineering documentation.
 
 ---
 

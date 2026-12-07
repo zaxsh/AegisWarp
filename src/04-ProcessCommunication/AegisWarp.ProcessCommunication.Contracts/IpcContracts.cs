@@ -179,6 +179,9 @@ public sealed class MainSettingsIpcEntity
     [ProtoMember(12)] public bool ModerateNat { get; set; } = true;
     [ProtoMember(13)] public bool DisableWeakHostSetting { get; set; } = true;
     [ProtoMember(14)] public bool EnableDpiBypass { get; set; } = true;
+    [ProtoMember(15)] public bool AutoReconnect { get; set; } = true;
+    [ProtoMember(16)] public int AutoReconnectMaxAttempts { get; set; } = 5;
+    [ProtoMember(17)] public int AutoReconnectDelaySeconds { get; set; } = 5;
 }
 
 [ProtoContract]

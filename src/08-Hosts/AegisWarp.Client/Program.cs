@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using AegisWarp.Client.Modes;
 using AegisWarp.Native;
+using AegisWarp.OperatingSystems;
 using AegisWarp.Service;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
@@ -21,6 +22,14 @@ public static class Program
         {
             string modeFlag = args[0];
             string[] modeArgs = args[1..];
+
+            if (string.Equals(modeFlag, "--help", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(modeFlag, "-h", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(modeFlag, "/?", StringComparison.OrdinalIgnoreCase))
+            {
+                PrintUsage();
+                return 0;
+            }
 
             if (string.Equals(modeFlag, "--service", StringComparison.OrdinalIgnoreCase))
             {
@@ -51,6 +60,19 @@ public static class Program
         }
 
         return RunGui();
+    }
+
+    private static void PrintUsage()
+    {
+        ConsoleAttachHelper.AttachParentConsoleIfInteractive();
+        Console.WriteLine("AegisWarp.exe [mode]");
+        Console.WriteLine("  (no arguments)          WinUI 3 desktop client + tray");
+        Console.WriteLine("  --service               LocalSystem SCM service mode (named-pipe gRPC, WFP, DNS, tunnel)");
+        Console.WriteLine("  --cli <command>         Headless control/diagnostics harness (--cli --help for commands)");
+        Console.WriteLine("  --watchdog [--pid <pid>] [--force]  Crash recovery for the NRPT DNS lock");
+        Console.WriteLine("  --restore-internet      Purge AegisWarp WFP filters, NRPT rules, routes and the user proxy");
+        Console.WriteLine("  --tunnel-worker         Reserved empty worker host (scaffold only; no data plane)");
+        Console.WriteLine("  --help                  This message");
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]

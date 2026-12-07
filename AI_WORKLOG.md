@@ -7,29 +7,45 @@ Yeni oturum: önce `AGENTS.md` kurallarını uygula, sonra aşağıdaki **Günce
 
 ## 📍 Güncel Durum
 
-- **Son güncelleme:** 2026-12-06 21:04
-- **Son kayıt numarası:** `#019`
-- **Sürüm:** `0.1.2` (`Directory.Build.props` `Version`/`AssemblyVersion`/`FileVersion`)
-- **Mimari özeti:** Tek program `App\AegisWarp.exe` (self-contained, .NET 8, WinUI 3); modlar: parametresiz = GUI, `--service`, `--cli`, `--watchdog`, `--restore-internet`, `--tunnel-worker`.
+- **Son güncelleme:** 2026-12-08 00:25
+- **Son kayıt numarası:** `#027`
+- **Sürüm:** `0.1.3` (`Directory.Build.props` `Version`/`AssemblyVersion`/`FileVersion`; `App\AegisWarp.exe` FileVersion `0.1.3.0`)
+- **Kurulum sürümü:** `installer\setup.ps1` sabit `0.1.0` yerine paket içindeki `App\AegisWarp.exe` `FileVersion`'ını (kaynak ağacında `Directory.Build.props`) okuyor; iki modda da banner `v0.1.3` doğrulandı.
+- **Mimari özeti:** Tek program `App\AegisWarp.exe` (self-contained, .NET 8, WinUI 3); modlar: parametresiz = GUI, `--service`, `--cli`, `--watchdog`, `--restore-internet`, `--tunnel-worker` (boş host iskeleti, veri düzlemi yok). Genel `--help` tüm modları listeler.
 - **Derleme:** `powershell -ExecutionPolicy Bypass -File scripts\build.ps1` (varsayılan Release) → `App\AegisWarp.exe`
 - **Test:** `powershell -ExecutionPolicy Bypass -File scripts\test.ps1 -Configuration Release`
-- **Son test durumu:** .NET **114/114** (Architecture 8, Client 22, Engines 28, Security 20, Service 36), Rust **3/3** ve Go (`go vet` + `go test`) geçti; **0 uyarı / 0 hata**.
-- **Canlı kurulum:** `%LOCALAPPDATA%\Programs\AegisWarp\App` **#019 ile güncellendi** (`AegisWarp.exe`, `AegisWarp.Engines.DpiBypass.dll` ve `Resources\AegisWarp.IPFilter.dll` SHA256 eşitlendi); servis (`Running`, PID 30192) ve GUI (`SessionId=1`, PID 23408) güncel ikiliyi çalıştırıyor. Full Tunnel (`FullAnycastPrivacy`) + `KillSwitch=Dynamic` canlı doğrulandı (`Connected`, `PROXY_HTTP=200`, `PROXY_HTTPS=200`, `DIRECT_HTTPS=000`); test sonrası oturum `Disconnected` bırakıldı.
-- **Yayın:** `v0.1.2` → `Setup.exe` (SHA256 `f03bcbd1a0ef344e…`), `Portable.zip` (`a163d04e9d9b7e9c…`), `SHA256SUMS-v0.1.2.txt`.
+- **Son test durumu:** .NET **135/135** (Architecture 9, Client 35, Engines 28, Security 22, Service 41), Rust **3/3** ve Go (`go vet` + `go test`) geçti; `verify-architecture.ps1` 8/8 (önceki tur); **0 uyarı / 0 hata**. Son derleme Release.
+- **Paket (yerel):** `out\package\AegisWarp-v0.1.3-win-x64.zip` — 63.558.213 B, SHA256 `4b0232cc8f088ea646338959b90747563eba408162c8a26f3207285086bf9da1`, iç `SHA256SUMS.txt` 445/445 doğrulandı. `Setup.exe`/`Portable.zip` henüz üretilmedi.
+- **Canlı kurulum:** `%LOCALAPPDATA%\Programs\AegisWarp\App\AegisWarp.exe` hâlâ **0.1.2.0** (SHA256 `2023ae69…`); repo 0.1.3 (`19416fff…`). `AegisWarpService` **Running/Automatic**, SCM `PathName` kurulu kopyayı gösteriyor (`--service`). `AegisWarpNrptRecovery` görevi **yok** (yönetici gerekir); `sc.exe qfailure` canlıda hâlâ boş (script yazıldı, canlıya uygulanmadı).
+- **Simülasyon denetimi (#025→#027):** (1) ~~ADR-008 native tablosu~~ **düzeltildi (#027)**: Rust/Go bağlı olmadığı açıkça yazıldı, (2) kurulu 0.1.2, repo 0.1.3 ile 401 veriyor, (3) canlı connect: stream eski `SmartHybrid` gösterir, proxy düz HTTP 502 (HTTPS 200 OK), (4) ~~watchdog crash~~ **düzeltildi (#026)**: yetkisizde exit 5 + mesaj, (5) İmza yok (NotSigned), CI hiç çalışmadı, yükseltilmiş WFP/DNS canlı doğrulaması hâlâ açık kapı.
+- **Otomatik yeniden bağlanma (#026, dokümante #027):** `AegisSettings.AutoReconnect` (varsayılan açık, 5 deneme, 5 sn taban gecikme, üssel backoff ≤60 sn) + IPC alanları + CLI bayrakları (`--no-auto-reconnect`, `--auto-reconnect-attempts`, `--auto-reconnect-delay`) eklendi; README + ADR-003’e yazıldı. FSM `RunConnectWithAutoReconnectAsync`: kullanıcı başlatmalı bağlantı kopsa bile sınırlı sayıda yeniden dener; manuel disconnect/restore beklemeyi anında iptal eder. Canlıda kurulu 0.1.3 olmadığı için yalnızca otomatik testlerle doğrulandı.
+- **Yayın:** Yok. v0.1.3 etiketlenmedi/yayınlanmadı; v0.1.2 yayını `main`'in gerisinde. Asset üretimi ve imzalama açık iş.
 
 ---
 
 ## ⏭️ Sıradaki Adımlar / Açık İşler
 
-- [x] Servis `LocalSystem` çalıştığı için sistem proxy'si kullanıcı `HKCU`'suna yazılmıyordu (`ProxyEnable=0`): kullanıcı bağlamındaki GUI/tray istemcisi (`ClientSystemProxyCoordinator`) ve `--cli` artık `127.0.0.1:<port>` proxy'sini bağlı geçişlerde uyguluyor, `Disconnected`/servis kaybı/kapanışta geri alıyor. Canlı doğrulandı: `ProxyEnable=1 ProxyServer=127.0.0.1:10808` → bağlantı sonrası `ProxyEnable=0`. (Kayıt #017)
-- [x] Full Tunnel + `--killswitch Dynamic` ile WFP bloğu canlı doğrulandı: `--cli connect --mode FullAnycastPrivacy --killswitch Dynamic` → `Connected` (`162.159.192.1:2408 Mtu=1420 Error=0`), doğrudan HTTPS `000` (WFP tarafından engellendi), proxy `127.0.0.1:10808` HTTP `200` ve HTTPS `200`, ardından `--cli disconnect` ile temiz kapandı. (Kayıt #019)
-- [x] #015 düzeltmesi kurulu kopyaya dağıtıldı (487 dosya, SHA256 doğrulandı, servis yeniden başlatıldı) ve canlıda doğrulandı. (Kayıt #016)
-- [x] “Full Tunnel” modunun yalnızca etiket değiştirmesi düzeltildi: `SetOperatingModeAsync` artık oturumu yeniden kuruyor; NRPT ölü `127.0.0.1` kilidi yalnızca özel DNS varsa uygulanıyor; kill switch tünel ana makinesine ve sistem çözümleyicilerine izin veriyor. (Kayıt #015)
-- [ ] `AegisWarpService`'i yükseltilmiş PowerShell'de başlat (`Start-Service AegisWarpService`) veya yeniden başlat; ardından YouTube izleme sayfasında `282054944` hatasının gittiğini ve reklam engellemenin çalıştığını doğrula. (Kayıt #014; dosyalar zaten kurulu dizine kopyalandı.)
-- [x] `scripts\Install-AegisWarpService.ps1 -StartNow` çalıştırıldı → `AegisWarpService` eski `out\package\AegisWarp-v0.1.1-win-x64\v0.1.1\Service\AegisWarp.Service.exe` yolundan `App\AegisWarp.exe --service` yoluna geçirildi; eski `v0.1.1` klasörü temizlendi. (Kayıt #007)
-- [x] `AegisWarpNrptRecovery` zamanlanmış görevi oluşturuldu ve `App\AegisWarp.exe --watchdog --force` komutunu gösterdiği doğrulandı. (Kayıt #007)
-- [ ] (İsteğe bağlı, kapsam dışı) `AegisWarpService` için `sc.exe failure` kurtarma eylemleri (restart/reboot) tanımlı değil; çökme dayanıklılığı şu an yalnızca önyükleme `AegisWarpNrptRecovery` görevine ve kullanıcı modu `LocalServiceSupervisor` denetimine dayanıyor.
-- [ ] Kurulu istemci (`%LOCALAPPDATA%\Programs\AegisWarp\App\AegisWarp.exe`) ile `AegisWarpService` kernel servisinin executable yolunu yönetici yetkili oturumda hizala (şu an iki dizindeki ikili dosyalar birebir eşitlendi, ancak servis kaydı repo yolunu gösteriyor ve `Stopped` durumda). (Kayıt #010, #011)
+- [ ] **v0.1.3 yayını onay bekliyor:** etiket/GitHub release/asset yükleme yapılmadı. Yayından önce `installer\build-installer.ps1` ve `installer\build-universal-setup.ps1` ile `Setup.exe`/`Portable.zip` + `SHA256SUMS-v0.1.3.txt` üret ve SHA-256'ları kaydet. (Kayıt #024)
+- [ ] **Kurulu kopyayı 0.1.3'e yükselt:** repo `App\AegisWarp.exe` (0.1.3) ile `%LOCALAPPDATA%\Programs\AegisWarp\App` (0.1.2) farklı; yükseltme yönetici + servis durdurma gerektirir. Dağıtımdan sonra `Install-AegisWarpService.ps1 -StartNow` ile SCM kaydını ve `AegisWarpNrptRecovery` görevini kur. (Kayıt #024)
+- [ ] **Yükseltilmiş canlı WFP/DNS doğrulaması:** `docs\OPERATIONS.md` §3.2 adımları (gerçek WFP filtre dökümü, port 53 izinleri, IPv6 sızıntı koruması, mod değişiminde kalıcı filtre temizliği) henüz çalıştırılmadı; sürüm kapısıdır. (Kayıt #024)
+- [ ] CI ilk kez GitHub'da çalıştırılıp doğrulanmalı (`.github/workflows/ci.yml` yazıldı, hiç run yok). (Kayıt #024)
+- [ ] Kod imzalama sertifikası (OV/EV) temin edilip `signtool` ile `AegisWarp.exe` + `Setup.exe` imzalanmalı; şu an tüm çıktılar imzasız. (Kayıt #024)
+- [ ] `--tunnel-worker` iskeleti: ya gerçek izole worker (adapter sahipliği, yetkili pipe üzerinden anahtar devri, supervisor restart politikası) uygulanmalı ya da mod kaldırılmalı. (Kayıt #024, ADR-001)
+- [ ] (İsteğe bağlı) `--service` içindeki `AddWindowsService(ServiceName = "AegisWarp Service")` ile SCM adı `AegisWarpService` arasındaki mevcut uyumsuzluk; servis çalıştığı için kanıt olmadan değiştirilmedi. (Kayıt #024)
+- [ ] (İsteğe bağlı) YouTube izleme sayfasında `282054944` hatası ve reklam engelleme canlı kontrolü. (Kayıt #014)
+- [x] **`docs\ARCHITECTURE.md` ADR-008 tablosu düzeltildi:** `aegis_dpi_engine.dll`/`aegis_tunnel_core` satırları artık “bağlı değil” notuyla ADR-001’deki gerçek tabloyla hizalı; README + ADR-003’e otomatik yeniden bağlanma eklendi. (Kayıt #027)
+- [ ] **Canlı connect tutarlılığı:** `--cli connect --mode ZeroVpnIpAccelerator` sırasında ilk stream örnekleri hâlâ `Mode=SmartHybrid` basıyor (son durum güncel); proxy düz HTTP’de 502 dönüyor (HTTPS 200). İkisi de canlıda yeniden üretilmeli ve kök neden bulunmalı. (Kayıt #025)
+- [x] **`--watchdog --force` yetkisiz crash giderildi:** `NrptWatchdogModeRunner.DeleteRulesOrReportFailure` erişim reddinde exit 5 + elevation ipucu, diğer registry hatalarında exit 3 basıyor; process-level regression testleri eklendi. (Kayıt #026)
+- [ ] **Doğrudan HTTPS zaman aşımı:** Oturum `Disconnected` ve proxy kapalıyken bile `https://example.com` zaman aşımı verdi (iki kez); WFP kalıntısı olasılığı yükseltilmiş dökümle doğrulanmalı. (Kayıt #025)
+- [x] **`--cli --help` exit 0:** `--cli --help`/`-h`/`help`/`/?` ve `<komut> --help` artık usage basıp 0 dönüyor; komutsuz `--cli` exit 2 davranışını koruyor. (Kayıt #026)
+- [ ] **Otomatik yeniden bağlanma canlı doğrulaması:** FSM retry yalnızca otomatik testlerle doğrulandı; kurulu kopya 0.1.3'e yükseltilince canlıda (kopma simülasyonu) doğrulanmalı. Ayrıca istemci process crash sonrası `AutoConnectOnLaunch` akışı bu işin dışındadır. (Kayıt #026)
+- [ ] **Yarım/ECH işi (`DpiBypassModule.cs`):** Çalışma ağacında `_echResolver` alanı ve `IsServerHelloRecord` yardımcısı var ama henüz hiç kullanılmıyor — eşzamanlı oturumun yarım işi; ya bağlanmalı ya geri alınmalı. (Kayıt #025, not)
+- [x] GitHub Actions CI eklendi: `.github/workflows/ci.yml` — Release build → test → `verify-architecture.ps1` → Release rebuild. (Kayıt #024)
+- [x] `docs\ARCHITECTURE.md` ADR-001/000/002/006 tek-`.exe` mimarisine göre düzeltildi; `docs\SECURITY.md`, `docs\BUILD.md`, `README.md` ve yeni `docs\OPERATIONS.md`/`docs\RELEASE_NOTES.md` eklendi. (Kayıt #024)
+- [x] `AegisWarpService` için `sc.exe failure` kurtarma eylemleri (5/15/60 s restart, 24 s reset, non-crash) kurulum scriptine eklendi ve kayıt sonrası doğrulanıyor; canlı kurulumda henüz çalıştırılmadı (yönetici). (Kayıt #024)
+- [x] Servis kaydı kurulu kopyayı gösteriyor ve çalışıyor; repo-vs-kurulu kopya belirsizliği scriptin `BINARY_PATH_NAME` doğrulamasıyla kapatıldı. (Kayıt #024)
+- [x] `installer\setup.ps1` içindeki sabit `0.1.0` sürümü kaldırıldı; sürüm payload EXE/props'tan okunuyor ve iki çalışma modunda `v0.1.3` doğrulandı. (Kayıt #024)
+- [x] Sistem proxy'si (`ClientSystemProxyCoordinator`) yalnızca etkin korumalı oturumda uygulanacak şekilde sıkılaştırıldı ve 9 regresyon testi eklendi. (Kayıt #024)
 - [x] Karışık reklam/izleyici feed'lerinin kategori ve sayaç eşlemesi düzeltildi (`RadixNetShieldFilterEngine.MatchReversedLabels` üst düğüm kategori önceliğini koruyor); `www.google-analytics.com` → `TrackersBlocked` regresyon testi eklendi. (Kayıt #011)
 
 ---
@@ -49,6 +65,133 @@ Yeni oturum: önce `AGENTS.md` kurallarını uygula, sonra aşağıdaki **Günce
 ---
 
 ## 📚 Kayıtlar (en yeni en üstte)
+
+### #027 — 2026-12-08 00:25 — Otomatik yeniden bağlanma README/ADR-003’e belgelendi; ADR-008 native tablosu düzeltildi
+- **Yapan:** Andromity (AI coding agent)
+- **Kullanıcı isteği:** "README ve docs/ARCHITECTURE.md'ye otomatik yeniden bağlanmayı (ayar + CLI bayrakları) ekle ve ADR-008 native tablosunu (Rust/Go bağlı değil) düzelt. AI_WORKLOG.md'ye yeni kayıt ekle ve Güncel Durum'u güncelle."
+- **Yapılanlar:**
+  1. **README:** Yetenek listesine “Automatic Reconnect” maddesi ve ayrı **“Automatic Reconnect”** bölümü (ayar tablosu: `AutoReconnect`/`AutoReconnectMaxAttempts` (0–20)/`AutoReconnectDelaySeconds` (0–60) + CLI karşılıkları `--no-auto-reconnect`/`--auto-reconnect-attempts`/`--auto-reconnect-delay`; varsayılanlar **açık / 5 deneme / 5 sn**, üstel backoff 5→10→20→40→60 sn tavanı; manuel disconnect/restore anında iptal, diriltme yok; process-crash kapsam dışı — `AutoConnectOnLaunch` ayrı iş; üç örnek komut (`connect`, `--no-auto-reconnect`, `--auto-reconnect-attempts 8 --auto-reconnect-delay 3`)) eklendi. Değerler `ConfigurationContracts.cs` + `CliModeRunner.cs`’den, aralıklar clamp sınırlarından (20/60) doğrulandı.
+  2. **ADR-008 düzeltmesi:** `aegis_dpi_engine.dll` satırı “**None** — no `LibraryImport`” (staged; veri düzlemi yönetilen `TransparentDpiBypassProxy`), `aegis_tunnel_core` satırı “**None** — no C-shared build” (`go vet`/`go test` only; transportlar yönetilen `TunnelTransports`) olarak yeniden yazıldı; C++ sürümü C++17→C++20, tüketici kolonuna `LibraryImport` eklendi, `wireguard.dll` satırı `WireGuardNtNative.TryLoad` olarak düzeltildi. Bölüme “ADR-001’deki gerçek tablonun aynası” notu eklendi. Aynı turda ADR-005 başlığındaki `aegis_dpi_engine.dll` atfı “staged but not wired” olarak düzeltildi ve ADR-001 09-Native satırındaki “loaded via NativeBootstrap” iddiası da düzeltildi.
+  3. **ADR-003 genişletmesi (“Automatic Reconnect (bounded retry…)”):** `RunConnectWithAutoReconnectAsync` semantiği — yalnızca `_connectionDesired` + `Disconnected` iken, bekleme token’ları bağlı (disconnect/restore anında iptal), sürüm koruması diriltmeyi engeller, her denemede yeni session token’ı, tükenince terminal `Disconnected` + log, sayaç yalnızca döngü başında sıfırlanır — ile yeni alt bölüm eklendi. Ayrıca `docs\OPERATIONS.md` §4.1’e canlı doğrulama kontrol listesi (test kapsamı + kurulu 0.1.2 yüzünden hâlâ açık olduğu notu) eklendi ve ADR-003’teki atıf buna hizalandı.
+  4. **Günlük:** Güncel Durum (son kayıt #027, simülasyon + otomatik yeniden bağlanma satırları), açık işlerdeki ADR-008 maddesi `[x]`, bu kayıt.
+- **Değişen dosyalar:** `README.md`, `docs\ARCHITECTURE.md`, `docs\OPERATIONS.md`, `AI_WORKLOG.md`. Kod değişikliği **yok** (yalnızca doküman).
+- **Doğrulama:** `grep` ile kod çapraz kontrolü — ayar varsayılanları/aralıkları (`ConfigurationContracts.cs` + `CliModeRunner.cs:296-298,360-376` + FSM clamp’leri), ADR-008’deki eski “bağlı” iddialarının ve ADR-005’teki Rust atfının kalmadığının `grep` ile doğrulanması. Kod değişmediği için derleme/test çalıştırılmadı.
+- **Kalan sorunlar / notlar:** (a) Otomatik yeniden bağlanma canlıda hâlâ doğrulanmadı (kurulu kopya 0.1.2) — açık iş. (b) ADR-008 maddesi kapandı. (c) #025’teki diğer açık işler (canlı connect 502, doğrudan HTTPS zaman aşımı, imza, CI, yükseltilmiş WFP) aynen duruyor.
+
+---
+
+### #026 — 2026-12-08 00:12 — Watchdog ve CLI hataları düzeltildi; bağlantı kopmasında otomatik yeniden bağlanma eklendi
+- **Yapan:** Andromity (AI coding agent)
+- **Kullanıcı isteği:** #025 simülasyonunda bulunan iki küçük hatayı düzelt: (1) `--watchdog --force` yetkisizde `SecurityException` crash’i, (2) `--cli --help` exit 2. Regresyon testleri + Release build/test + günlük. Ayrıca "bağlantının kopması durumunda yeniden otomatik bağlanma özelliğide ekle". Paralel ECH yarım işine dokunma.
+- **Yapılanlar:**
+  1. **Watchdog:** `NrptWatchdogModeRunner`’a `DeleteRulesOrReportFailure` eklendi: `--force`/`--pid` sonrası silme `SecurityException`/`UnauthorizedAccessException`’ta exit **5** + elevation ipucu mesajı, `IOException`/`InvalidOperationException`/`Win32Exception`’da exit **3** basıyor; crash yok. `DeleteAegisWarpNrptRules` imzası korundu.
+  2. **CLI help:** `CliModeRunner.IsHelpRequest` (`--help`/`-h`/`help`/`/?`, komutla birlikte de) pipe bağlantısından önce usage basıp **exit 0** döndürüyor; komutsuz `--cli` exit **2** davranışını koruyor.
+  3. **Otomatik yeniden bağlanma (yeni özellik):**
+     - Ayarlar: `AegisSettings.AutoReconnect` (varsayılan `true`), `AutoReconnectMaxAttempts` (varsayılan 5, clamp 0..20), `AutoReconnectDelaySeconds` (varsayılan 5, clamp 0..60, üssel backoff tavanı 60 sn).
+     - IPC: `MainSettingsIpcEntity` ProtoMember 15/16/17 (additive; eski istemcide 0/false gelir, mapper clamp’ler) + iki yönlü mapper.
+     - CLI: `--no-auto-reconnect`, `--auto-reconnect-attempts <0-20>`, `--auto-reconnect-delay <0-60>` bayrakları `connect` isteğine yazılıyor.
+     - FSM: `RunConnectionSequenceAsync`/`RunFailoverSequenceAsync` artık `bool` (Connected/Degraded = başarı) döndürüyor; `RunConnectWithAutoReconnectAsync` başarısız kullanıcı başlatmalı bağlantıyı `_connectionDesired` + `_operationVersion` korumalarıyla sınırlı sayıda yeniden deniyor. Bekleme, session token ile bağlı olduğu için manuel `RequestDisconnectAsync`/`RestoreNetworkAsync` anında iptal ediyor; disconnect sonrası diriltme yok. Retry her denemede `BeginConnectionCoreAsync`’in döndürdüğü yeni session token’ını kullanıyor (eski token iptal edilmiş olurdu — ilk sürümde bulunan hata testlerle yakalanıp düzeltildi) ve sayaç yalnızca döngü başında sıfırlanıyor.
+  4. **Testler (12 yeni):** watchdog process-level 2 (`--force` yetkisiz→crash yok, argümansız→exit 1), CLI help process-level 4 (`--help`/`-h`/`<komut> --help`→0, komutsuz→2), FSM auto-reconnect 5 (flaky probe→Connected, kapalıyken→tek deneme, max-attempt sınırı, beklerken disconnect→iptal, disconnect sonrası diriltme yok), mapper round-trip/clamp 1. Üç eski tek-attempt testi ayarlarında `AutoReconnect=false` ile güncellendi (davranışları korundu).
+- **Değişen dosyalar:** `src\08-Hosts\AegisWarp.Client\Modes\NrptWatchdogModeRunner.cs`, `src\08-Hosts\AegisWarp.Client\Modes\CliModeRunner.cs`, `src\03-Configuration\AegisWarp.Configurations.Contracts\ConfigurationContracts.cs`, `src\04-ProcessCommunication\AegisWarp.ProcessCommunication.Contracts\IpcContracts.cs`, `src\04-ProcessCommunication\AegisWarp.ProcessCommunication.EntityMapping\IpcEntityMappers.cs`, `src\08-Hosts\AegisWarp.Service\StateMachine\ProtectionStateMachine.cs`, `tests\AegisWarp.Security.Tests\CrashRecoveryFaultInjectionTests.cs`, `tests\AegisWarp.Client.Tests\CliHelpExitCodeTests.cs` (yeni), `tests\AegisWarp.Service.Tests\ProtectionStateMachineTests.cs`, `tests\AegisWarp.Architecture.Tests\FoundationalComponentsTests.cs`, `AI_WORKLOG.md`.
+- **Doğrulama:**
+  - `scripts\build.ps1 -Configuration Release` → **0 uyarı / 0 hata**, `App\AegisWarp.exe` güncellendi (FileVersion 0.1.3.0).
+  - `scripts\test.ps1 -Configuration Release` → .NET **135/135** (Architecture 9, Client 35, Engines 28, Security 22, Service 41), Rust **3/3**, `go vet`+`go test` geçti.
+  - Canlı duman (repo exe): `--cli --help` exit **0** + usage; `--watchdog --force` exit **5** + erişim reddi mesajı (crash yok); `--watchdog` exit **1**; `--cli` exit **2**.
+  - Not: İlk test koşusunda 5 FSM testi başarısız oldu; kök nedenler bulundu ve düzeltildi (varsayılan `AutoReconnect=true` eski testleri etkiliyordu → eski testler `AutoReconnect=false` ile güncellendi; retry döngüsü iptal edilmiş eski session token’ıyla devam ediyordu → her denemede yeni token). Düzeltme sonrası tam paket yeşil.
+- **Kalan sorunlar / notlar:** (a) Otomatik yeniden bağlanma canlıda doğrulanmadı (kurulu kopya 0.1.2; yükseltme yönetici gerektirir) — açık işe yazıldı. (b) İstemci process crash sonrası `AutoConnectOnLaunch` ayrı iş. (c) Paralel ECH yarım işine dokunulmadı. (d) #025’teki diğer açık işler (ADR-008, canlı connect 502, doğrudan HTTPS zaman aşımı, imza, CI, yükseltilmiş WFP) aynen duruyor.
+
+---
+
+### #025 — 2026-12-07 23:52 — Tüm vaatler simüle edilerek test edildi; eksikler doküman-kod-canlı üçgeninde çıkarıldı
+- **Yapan:** Andromity (AI coding agent)
+- **Kullanıcı isteği:** "AegisWarp'daki bütün vaadleri, fonksiyon ve işlevleri simüle ederek test et, eksik varsa yaz."
+- **Yapılanlar:**
+  1. **Vaat envanteri çıkarıldı** (`README.md`, `docs\ARCHITECTURE.md` ADR-000…009, `docs\SECURITY.md`, `docs\OPERATIONS.md`, `docs\BUILD.md`, `docs\RELEASE_NOTES.md`): tek-exe altı mod, 3 motor (A DPI/DoH, B Anycast/WireGuard, C Smart Router), 3 işletim modu, WFP kill switch + NRPT + IPv6 koruma, NetShield Radix Trie, Named Pipe gRPC + peer 401, kullanıcı proxy yaşam döngüsü, watchdog/restore crash-recovery, istatistik pipeline'ı, sıfır telemetri/hesap, paket/izleyici/akış vaadi.
+  2. **Otomatik simülasyon paketi çalıştırıldı:** `scripts\build.ps1 -Configuration Release` → **0 uyarı / 0 hata**; `scripts\test.ps1 -Configuration Release` → .NET **123/123** (Architecture 8, Client 31, Engines 28, Security 20, Service 36), Rust **3/3**, `go vet`+`go test` temiz; `scripts\verify-architecture.ps1` → **8/8**; ardından Release yeniden derlendi (son durum Release, `FileVersion 0.1.3.0`, SHA256 `19416fff…`).
+  3. **Canlı simülasyon (kurulu 0.1.2 ikilisi üzerinden, repo 0.1.3 ile 401 sebebiyle):** `status` → `Connected SmartHybrid WireGuardUdp 162.159.195.1:2408`; `traffic` → Rx/Tx sayaçları; `connect --mode ZeroVpnIpAccelerator` → stream ilk örneklerde hâlâ `Mode=SmartHybrid` basıyor ama durum sonunda `Mode=ZeroVpnIpAccelerator` oluyor, `SystemProxy=127.0.0.1:10808` yazılıyor; proxy üzerinden HTTPS **200**, düz HTTP **502**; `disconnect` → `ProxyEnable=0` geri alınıyor, durum `Disconnected/DpiBypass/:0`. `Resolve-DnsName example.com` çalışıyor; `Get-DnsClientNrptPolicy -Effective` → 0 kayıt (AegisWarp kuralı yok). `--restore-internet --skip-wfp` → NRPT 0, journal yok. `--watchdog` argümansız → exit 1 (doğru). Doğrudan `https://example.com` iki kez zaman aşımı verdi (oturum Disconnected + proxy kapalıyken bile).
+  4. **Eksik/uyumsuzluk taraması (kod + canlı):**
+     - `docs\ARCHITECTURE.md` ADR-008 tablosu `aegis_dpi_engine.dll` / `aegis_tunnel_core.dll`’yi bağlıymış gibi listeliyor; `src\` altında Rust/Go için hiç `LibraryImport` yok (ADR-001’deki doğru tabloyla çelişki).
+     - `--watchdog --force` yetkisiz çalıştırıldığında `NrptWatchdogModeRunner.cs:79` writable `OpenSubKey` `SecurityException` ile **crash** ediyor (temiz hata/exit yok); görev SYSTEM olarak çalışacağı için üretim yolu etkilenmiyor ama elle çalıştırma çirkin.
+     - Canlı kurulum hâlâ 0.1.2; repo 0.1.3 ile `--cli status` **401** veriyor (tasarım gereği aynı-dizin+sürüm parity; yükseltme yönetici gerektirir). `sc.exe qfailure` canlıda hâlâ boş, `AegisWarpNrptRecovery` görevi yok.
+     - İmza: `Get-AuthenticodeSignature App\AegisWarp.exe` → **NotSigned**. CI (`.github/workflows/ci.yml`) yazılı ama GitHub’da hiç çalışmadı. Yükseltilmiş canlı WFP/DNS döngüsü (`docs\OPERATIONS.md` §3.2) hâlâ kapı.
+  5. **Paket bütünlüğü:** `out\package\AegisWarp-v0.1.3-win-x64.zip` SHA256 = `4b0232cc…f9da1` (kayıt #024 ile aynı), boyut 63.558.213 B doğrulandı. `Setup.exe`/`Portable.zip` v0.1.3 için hâlâ yok.
+- **Değişen dosyalar:** `AI_WORKLOG.md` (yalnızca). Kod değişikliği yapılmadı.
+- **Doğrulama:** Yukarıdaki komutlar; build **0/0**, test **123/123 + Rust 3/3 + Go**, verify **8/8**, canlı CLI akışı (status/traffic/connect/disconnect), NRPT/proxy/DNS kontrolleri, paket hash'i.
+- **Kalan sorunlar / notlar:** (a) ADR-008 düzeltmesi, (b) canlı connect stream tutarlılığı + düz HTTP 502 kök nedeni, (c) watchdog yetkisiz crash, (d) doğrudan HTTPS zaman aşımı / WFP kalıntısı şüphesi — hepsi açık işe yazıldı. Yükseltilmiş hiçbir işlem çalıştırılmadı; servis ve makine durumu temiz bırakıldı (servis Running, oturum Disconnected, `ProxyEnable=0`).
+
+---
+
+### #024 — 2026-12-07 02:14 — Çok başlıklı sağlamlaştırma: doküman uyumu, servis kurtarma, CI, kill switch zemini, proxy ve v0.1.3 hazırlığı
+- **Yapan:** DeepSeek V4.1 Flash (AI coding agent)
+- **Kullanıcı isteği:** Tek sağlamlaştırma prompt'u: (1) dokümanları tek `App\AegisWarp.exe` mimarisine hizala, (2) Windows servis kurtarmasını (`sc.exe failure`) güçlendir ve servis yolunu doğrula, (3) push/PR için Release CI ekle, (4) canlı kill switch davranışını doğrula/belgele, (5) `--tunnel-worker` kapsamını netleştir, (6) v0.1.3 yayın hizalaması (sürüm, notlar, paket kontrolleri, SHA-256), (7) deterministic build/imza durumunu gerçek dosyalara göre belgele, (8) kullanıcı bağlamı sistem proxy'sini denetle ve regresyon testleri ekle. Yayın/tag/asset değişimi ve yükseltilmiş işlemler açık onay gerektirir.
+- **Yapılanlar:**
+  1. **Doküman uyumu:** `docs\ARCHITECTURE.md` ADR-001 yeniden yazıldı (tek executable, altı mod tablosu, kullanıcı vs `LocalSystem` güven sınırı diyagramı, gerçekten yüklenen native bileşenler tablosu, tunnel-worker sınırlaması); `08-Hosts` envanteri 2 proje; ADR-000/ADR-002/ADR-006 düzeltildi. `docs\SECURITY.md` tek-`.exe`/iki yetki düzeyi, aynı dizin peer doğrulaması, `--watchdog`/`--restore-internet` ve proxy yaşam döngüsüyle güncellendi. `docs\BUILD.md` tek-App paket düzeni, `sc.exe failure`, CI, checksum doğrulama ve imza durumuyla yeniden yazıldı. `README.md` native motor iddiaları (Rust/Go bağlı değil), proxy geri alma koşulları ve tunnel-worker etiketi düzeltildi.
+  2. **Servis kurtarma:** `scripts\Install-AegisWarpService.ps1` yeniden yazıldı: yönetici kontrolü, `SERVICE_MARKED_FOR_DELETE` beklemesi, eski paket klasörlerinin temizliği, `sc.exe create ... "$Exe" --service`, açıklama, `sc.exe failure ... reset= 86400 actions= restart/5000/restart/15000/restart/60000`, `failureflag 1`, ardından SCM `PathName`'in tam eşleşme doğrulaması ve `FailureActions` registry bloğunun byte-byte okunması (uymazsa hata). `Uninstall-AegisWarpService.ps1` simetrik hâle getirildi. `docs\OPERATIONS.md` kurulum/kurtarma/doğrulama komutlarıyla eklendi.
+  3. **CI:** `.github/workflows/ci.yml` — `main` push/PR, `windows-latest`, `global.json`'dan .NET 8, stable Rust, Go 1.24.x; Release build → Release test → `verify-architecture.ps1` → Release rebuild.
+  4. **Kill switch:** Koddaki mevcut davranış (BFE yoksa fail-closed, 3 kademeli ağırlıklar, yalnızca TCP/UDP 53 resolver izinleri, IPv6 sızıntı koruması açıkken v6 izni yok, Full moddan çıkışta/kill switch kapatmada kalıcı filtre temizliği) test adlarıyla belgelendi; `docs\OPERATIONS.md` §3.2 yükseltilmiş canlı doğrulama prosedürü ve henüz test edilmeyen kısımlar açıkça yazıldı.
+  5. **Tunnel worker:** `TunnelWorkerModeRunner` XML doc + `--help` + stderr uyarısıyla "boş host iskeleti, veri düzlemi yok" olarak netleştirildi; `Program.Main`'e genel `--help` eklendi.
+  6. **Sürüm/paket:** `Directory.Build.props` 0.1.3; `scripts\package.ps1` ve iki installer scripti sürümü `Directory.Build.props`'tan okuyor; `installer\setup.ps1` içindeki sabit `0.1.0` kaldırıldı, sürüm artık paket içindeki `App\AegisWarp.exe` `FileVersion`'ından (kaynak ağacında `Directory.Build.props`'tan) okunuyor; `package.ps1` paketlemeden önce `App\AegisWarp.exe` `FileVersion`'ını doğruluyor. `docs\RELEASE_NOTES.md` gerçek test sayıları, ZIP boyutu ve SHA-256 ile yazıldı.
+  7. **Deterministik/imza:** `Deterministic=true` dışında `ContinuousIntegrationBuild`/SourceLink olmadığı, çıktıların imzasız olduğu ve gereken sertifika/`signtool` adımlarının `docs\OPERATIONS.md`'de izlendiği kayda geçirildi; sahte sertifika/secret eklenmedi.
+  8. **Proxy:** `ClientSystemProxyCoordinator` tek yüklemiyle (`port > 0 && IsConnectedToService && status ∈ {Connected, Degraded, Failover}`) uygula/geri al; `Probing`/`Connecting`/`RecoveryRequired`/`Disconnecting`/`Disconnected`, port 0, servis kaybı ve `DisposeAsync` geri alıyor. `tests\AegisWarp.Client.Tests\ClientSystemProxyCoordinatorTests.cs` ile 9 yeni test.
+- **Değişen dosyalar:** `AI_WORKLOG.md`, `Directory.Build.props`, `README.md`, `docs\ARCHITECTURE.md`, `docs\BUILD.md`, `docs\SECURITY.md`, `docs\OPERATIONS.md` (yeni), `docs\RELEASE_NOTES.md` (yeni), `.github\workflows\ci.yml` (yeni), `scripts\package.ps1`, `scripts\Install-AegisWarpService.ps1`, `scripts\Uninstall-AegisWarpService.ps1`, `installer\build-installer.ps1`, `installer\build-universal-setup.ps1`, `installer\setup.ps1`, `src\06-ClientLogic\AegisWarp.Client.Logic\ClientSystemProxyCoordinator.cs`, `src\08-Hosts\AegisWarp.Client\Program.cs`, `src\08-Hosts\AegisWarp.Client\Modes\TunnelWorkerModeRunner.cs`, `tests\AegisWarp.Client.Tests\ClientSystemProxyCoordinatorTests.cs` (yeni).
+- **Doğrulama:** `scripts\build.ps1 -Configuration Release` → **0 uyarı / 0 hata**, `App\AegisWarp.exe` güncellendi (FileVersion 0.1.3.0). `scripts\test.ps1 -Configuration Release` → .NET **123/123** (Architecture 8, Client 31, Engines 28, Security 20, Service 36), Rust **3/3**, `go vet`+`go test` geçti. `scripts\verify-architecture.ps1` → **8/8**. `scripts\package.ps1 -Configuration Release` → `AegisWarp-v0.1.3-win-x64.zip` (63.558.213 B, SHA256 `4b0232cc…f9da1`, 445 checksum girdisi); tüm 445 girdi `Get-FileHash` ile doğrulandı, 0 uyumsuzluk. `App\AegisWarp.exe --help` ve `--tunnel-worker --help` çıktıları kontrol edildi. Kurulum scriptinin `PathName` regex'i canlı SCM kaydına (`C:\Users\fih\AppData\Local\Programs\AegisWarp\App\AegisWarp.exe --service`) karşı test edildi → eşleşti. Tüm PowerShell scriptleri AST ile parse edildi (0 hata). `installer\setup.ps1 -Action Help` hem kaynak ağacından (props yedeği) hem de yalnızca `App\AegisWarp.exe` içeren staged klasörden çalıştırıldı; iki durumda da banner `v0.1.3` gösterdi. Paket içeriği repo ile karşılaştırıldı: `README.md`, `App\AegisWarp.exe` ve iki servis scripti birebir aynı SHA-256; ZIP'te 445/445 checksum eşleşti, tek `.exe` `AegisWarp.exe`. Yükseltilmiş hiçbir işlem çalıştırılmadı.
+- **Kalan sorunlar / notlar:** (a) Yayın/tag/asset yükleme yapılmadı; v0.1.3 yerel hazır. (b) `Setup.exe`/`Portable.zip`/`SHA256SUMS-v0.1.3.txt` henüz üretilmedi. (c) Kurulu kopya hâlâ 0.1.2 ve `AegisWarpService` onu çalıştırıyor. (d) `AegisWarpNrptRecovery` görevi yok; `sc.exe failure` kaydı yalnızca scriptte, canlıda çalıştırılmadı (yönetici gerekir). (e) CI GitHub'da hiç çalışmadı. (f) `AddWindowsService(ServiceName="AegisWarp Service")` ile SCM adı `AegisWarpService` uyumsuzluğu kanıt olmadan değiştirilmedi. (g) `--tunnel-worker` hâlâ iskelet. (h) Yükseltilmiş canlı WFP/DNS doğrulaması ve kod imzalama açık iş.
+
+---
+
+### #023 — 2026-12-07 01:53 — Eksiklikler listelendi ve profesyonel İngilizce prompt hazırlandı
+- **Yapan:** Andromity (AI coding agent)
+- **Kullanıcı isteği:** "eksikleri ve yapılabilecek sağlamlaştırmaları listele" — ardından "bunların yapılması için profesyonel ve ingilizce bir prompt yaz."
+- **Yapılanlar:**
+  1. `AI_WORKLOG.md` (Güncel Durum, açık işler, son kayıtlar), `README.md` ve `docs\ARCHITECTURE.md` incelenerek eksiklikler kategorilendirildi: dokümantasyon uyumsuzluğu (ADR-001 eski çok-exe), yayın geride (v0.1.2 `main`'den 3 commit geride), CI yokluğu, servis `sc.exe failure` eksikliği, servis yolu hizası, canlı WFP doğrulaması eksikliği, `--tunnel-worker` iskelet durumu, deterministic build / imza eksikliği ve `HKCU` proxy yönetimi karmaşıklığı.
+  2. Listeleme Türkçe olarak sunuldu.
+  3. Bu maddelerin uygulanması için profesyonel, İngilizce, kendi kendine yeten (bağlam, kapsam-dışı işler, adımlar, doğrulama ve teslim kriterleri içeren) bir prompt hazırlandı.
+- **Değişen dosyalar:** `AI_WORKLOG.md`.
+- **Doğrulama:** Salt doküman üretimi; kod değişikliği yapılmadı, derleme/test çalıştırılmadı. Güncel durum #022 ile aynı: .NET 114/114, Rust 3/3, Go temiz, 0 uyarı / 0 hata.
+- **Kalan sorunlar / notlar:** Prompt'ta listelenen işlerin (dokümantasyon güncellemesi, v0.1.3 yayını, CI eklenmesi, servis sağlamlaştırması vb.) uygulanması kullanıcıya / sonraki ajanlara bırakıldı.
+
+---
+
+### #022 — 2026-12-07 01:45 — Proje mimarisi detaylı incelendi ve kullanıcıya açıklanır oldu
+- **Yapan:** Andromity (AI coding agent)
+- **Kullanıcı isteği:** "Explain the architecture of this project in detail" — AegisWarp projesinin mimarisinin detaylı olarak açıklanması.
+- **Yapılanlar:**
+  1. `AI_WORKLOG.md` (Güncel Durum, açık işler, son 2 kayıt), `AGENTS.md`, `README.md` ve `docs\ARCHITECTURE.md` okundu.
+  2. `src\08-Hosts\AegisWarp.Client\Program.cs` okundu; mod dağıtımı doğrulandı (`--service`, `--cli`, `--watchdog`, `--restore-internet`, `--tunnel-worker`, yoksa WinUI 3 GUI).
+  3. Tüm 33 `.csproj` envanteri çıkarıldı; katman sırası (00-Shared … 09-Native) ve `08-Hosts`'ta yalnızca 2 proje (`AegisWarp.Client` + library `AegisWarp.Service`) doğrulandı.
+  4. Native klasörleri (`AegisWarp.IPFilter`, `AegisWarp.NetworkUtil`, `aegis_dpi_engine`, `aegis_tunnel_core`) ve `Modes/` altındaki 5 mode runner dosyası incelendi.
+  5. Detaylı mimari açıklaması Türkçe olarak hazırlandı: tek `.exe` giriş noktası, 9 katmanlı DAG, Named Pipe gRPC IPC, 3 Engine, 3 işletim modu, Stateless FSM, WFP Kill Switch kural sırası, NetShield, crash recovery, build/test hattı ve dokümantasyon-kod uyuşmazlığı notu.
+- **Değişen dosyalar:** `AI_WORKLOG.md`.
+- **Doğrulama:** Salt okuma inceleme; kod değişikliği yapılmadı, derleme/test çalıştırılmadı. Güncel doğrulama durumu #021 ile aynı: .NET 114/114, Rust 3/3, Go temiz, 0 uyarı / 0 hata.
+- **Kalan sorunlar / notlar:** `docs\ARCHITECTURE.md` ADR-001/ADR-002 hâlâ eski 6-projeli `08-Hosts` ve ayrı `.exe` dosyalarına dayanıyor; güncelleme öneriliyor (kayıt #020 ile aynı açık iş).
+
+---
+
+### #021 — 2026-12-06 22:25 — GitHub deposunun güncel durumu incelendi (release, commit, CI, issue/PR)
+- **Yapan:** OpenCode (DeepSeek V4.1 Flash Free)
+- **Kullanıcı isteği:** "Github'da da var onu da öğren en son ne olmuş ne bitmiş." — uzak depodaki son durumun öğrenilmesi.
+- **Yapılanlar:**
+  1. `git fetch --all --prune` + `gh` ile uzak durum okundu: depo **public** `zaxsh/AegisWarp`, tek dal **`main`**, `origin/main` = **`54de5ec`** (2026-12-06 21:06 +03), yerel `main` ile eşit; yerelde yalnızca `AI_WORKLOG.md` değişik.
+  2. Yayınlar: **v0.1.2** (Latest, 2026-12-06 00:03Z) → `AegisWarp-v0.1.2-Setup.exe` (149.687.027 B, 1 indirme), `AegisWarp-v0.1.2-win-x64-Portable.zip` (63.724.551 B, 1 indirme), `SHA256SUMS-v0.1.2.txt`; ayrıca **v0.1.1** (2026-12-04) ve **v0.1.0** (2026-12-03).
+  3. Commit geçmişi: ilk commit `d58706e` (2026-12-04 02:00 +03) → toplam 12 commit; son üçü `814f429` (installer 5.1-safe), `4b8a645` (docs), `54de5ec` (native WFP BFE + carrier tunnel permit + UI hata görünürlüğü).
+  4. **Release ile `main` arasında fark:** `v0.1.2` etiketi `eb20ccc`'de; `origin/main` etiketin **3 commit ilerisinde**. Yani yayınlanan `Setup.exe`/`Portable.zip`, #019'daki native WFP düzeltmelerini ve installer sağlamlaştırmasını içermiyor.
+  5. CI/issue/PR durumu: `.github` altında yalnızca `copilot-instructions.md` var; **GitHub Actions iş akışı yok**, `gh run list` boş; **açık/kapalı issue ve PR yok**; depo 0 yıldız / 0 fork / 0 watcher.
+- **Değişen dosyalar:** `AI_WORKLOG.md`.
+- **Doğrulama:** `gh release list/view`, `gh api repos/zaxsh/AegisWarp`, `git rev-list --count v0.1.2..origin/main` (=3), `git log`, `git tag -n1`. Salt okuma; derleme/test çalıştırılmadı.
+- **Kalan sorunlar / notlar:** (a) v0.1.2 yayını `main`'in 3 commit gerisinde — yeni bir yayın (ör. v0.1.3) veya etiketin güncellenmesi gerekiyor; (b) GitHub Actions tabanlı CI yok, doğrulama yalnızca yerel scriptlerle yapılıyor; (c) release notlarındaki test sayısı 107/107, güncel `main` doğrulaması 114/114.
+
+### #020 — 2026-12-06 22:10 — Proje oryantasyonu: güncel yapı, tek `.exe` mimarisi ve doküman farkı tespit edildi
+- **Yapan:** OpenCode (DeepSeek V4.1 Flash Free)
+- **Kullanıcı isteği:** "projeyi öğren" — projenin güncel durumunun, yapısının ve işleyişinin öğrenilmesi.
+- **Yapılanlar:**
+  1. `AI_WORKLOG.md` (Güncel Durum, açık işler, #019–#017 kayıtları), `AGENTS.md`, `README.md` ve `docs\ARCHITECTURE.md` okundu.
+  2. Çözüm envanteri çıkarıldı: **33 `.csproj`**; katmanlar `src\00-Shared` (8), `01-OS` (4), `02-CryptoDnsNetShield` (4), `03-Configuration` (2), `04-ProcessCommunication` (5), `05-Engines` (4), `06-ClientLogic` (3), `07-ClientUI` (1), `08-Hosts` (2), `09-Native` (C++/Rust/Go DLL'leri).
+  3. Giriş noktası ve mod dağıtımı doğrulandı: `src\08-Hosts\AegisWarp.Client\Program.cs` → `--service`, `--cli`, `--watchdog`, `--restore-internet`, `--tunnel-worker`, parametresiz = WinUI 3 GUI; `AegisWarp.Service` artık **`OutputType=Library`** olup tek `AegisWarp.exe` içine bağlanıyor.
+  4. Ana sözleşmeler okundu: `EnginesContracts.cs` (IDpiBypassEngine, ITunnelOrchestrator, IAnycastEndpointProber, ISmartRoutingEngine, IDomainRouteCache), `ConfigurationContracts.cs` (`AegisSettings`, `TunnelTuningConfig`), `ServiceEntryPoint.cs` (pipe/dev/user-mode/parent-pid bayrakları), `CliModeRunner.cs` (HKCU proxy uygulaması ve 401 akışı).
+  5. Derleme/test hattı doğrulandı: `scripts\build.ps1` (native + .NET Release → `App\AegisWarp.exe`, servis çalışırken derlemeyi reddediyor), `scripts\test.ps1` (dotnet test + cargo test + go vet/test), `Directory.Build.props` (`Version=0.1.2`, `TreatWarningsAsErrors=true`).
+- **Değişen dosyalar:** `AI_WORKLOG.md`.
+- **Doğrulama:** Salt okuma; kod değişikliği yapılmadı, derleme/test çalıştırılmadı. Son doğrulanmış durum #019 ile aynı: .NET 114/114, Rust 3/3, Go temiz.
+- **Kalan sorunlar / notlar:** `docs\ARCHITECTURE.md` ADR-001 hâlâ `AegisWarp.TunnelWorker.exe`, `AegisWarp.NrptWatchdog.exe`, `AegisWarp.RestoreInternet.exe`, `AegisWarp.Cli.exe` ve 6 projeli `08-Hosts` katmanından söz ediyor; güncel kodda bunların hepsi tek `App\AegisWarp.exe` içinde `--mod` bayrakları ve `08-Hosts` yalnızca **2 proje** (`AegisWarp.Client` + library `AegisWarp.Service`). `README.md` ve `AGENTS.md` güncel; yalnızca mimari dokümanı geride kalmış.
 
 ### #019 — 2026-12-06 21:04 — Full Tunnel (`FullAnycastPrivacy`) bağlantı kopması, native WFP BFE hataları ve taşıyıcı tünel servisi engeli giderildi
 - **Yapan:** Antigravity (Gemini 4 Carbon)

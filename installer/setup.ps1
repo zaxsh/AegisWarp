@@ -65,13 +65,38 @@ $ErrorActionPreference = 'Stop'
 # ---------------------------------------------------------------------------
 
 $Script:SetupVersion   = '1.0.0'
-$Script:ProductVersion = '0.1.0'
 $Script:ProductName     = 'AegisWarp'
 $Script:Publisher       = 'AegisWarp Project'
 $Script:MinBuild        = 19041   # Windows 10 2004 / 20H1, matches TargetPlatformMinVersion
 $Script:ServiceName     = 'AegisWarpService'
 $Script:TaskName        = 'AegisWarpNrptRecovery'
 $Script:PayloadRoot     = $PSScriptRoot
+
+# Product metadata follows the executable that ships in this payload instead of a
+# hard-coded literal, so installer registry values and version.txt cannot drift
+# from the binary. Running from the source tree (no App\ folder) falls back to
+# Directory.Build.props.
+$Script:ProductVersion = $null
+$ProductExe = Join-Path $Script:PayloadRoot 'App\AegisWarp.exe'
+if (Test-Path -LiteralPath $ProductExe) {
+    $ProductFileVersion = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($ProductExe).FileVersion
+    if ($ProductFileVersion -match '^(?<V>\d+\.\d+\.\d+)(?:\.\d+)?$') {
+        $Script:ProductVersion = $Matches['V']
+    } else {
+        throw "Unsupported FileVersion '$ProductFileVersion' on '$ProductExe'."
+    }
+} else {
+    $ProductProps = Join-Path (Split-Path $Script:PayloadRoot -Parent) 'Directory.Build.props'
+    if (Test-Path -LiteralPath $ProductProps) {
+        $ProductPropsText = Get-Content -LiteralPath $ProductProps -Raw
+        if ($ProductPropsText -match '<Version>\s*(?<V>\d+\.\d+\.\d+)\s*</Version>') {
+            $Script:ProductVersion = $Matches['V']
+        }
+    }
+}
+if ([string]::IsNullOrWhiteSpace($Script:ProductVersion)) {
+    throw 'Cannot determine the AegisWarp product version: payload App\AegisWarp.exe and Directory.Build.props are both missing.'
+}
 
 $Script:IsTr = ($PSUICulture -and $PSUICulture.ToLowerInvariant().StartsWith('tr'))
 

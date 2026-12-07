@@ -85,6 +85,53 @@ public sealed class CrashRecoveryFaultInjectionTests
     }
 
     [Fact]
+    public void NrptWatchdog_WhenRunWithoutArguments_ExitsWithCode1()
+    {
+        string exe = FindUnifiedExePath();
+        using var proc = Process.Start(new ProcessStartInfo
+        {
+            FileName = exe,
+            Arguments = "--watchdog",
+            CreateNoWindow = true,
+            UseShellExecute = false,
+            RedirectStandardError = true,
+        })!;
+
+        string stderr = proc.StandardError.ReadToEnd();
+        Assert.True(proc.WaitForExit(10_000), "watchdog without arguments did not exit.");
+        Assert.Equal(1, proc.ExitCode);
+        Assert.DoesNotContain("Unhandled exception", stderr, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void NrptWatchdog_ForceWithoutElevation_ExitsCleanlyInsteadOfCrashing()
+    {
+        // Regression (#025): running `--watchdog --force` without elevation used to throw an
+        // unhandled SecurityException from the writable HKLM OpenSubKey call. The runner now
+        // reports access denied with a stable exit code (5) or a generic registry failure (3),
+        // and never crashes. On an elevated test runner the HKLM key is writable and the
+        // command legitimately succeeds with 0; both outcomes are acceptable, a crash is not.
+        string exe = FindUnifiedExePath();
+        using var proc = Process.Start(new ProcessStartInfo
+        {
+            FileName = exe,
+            Arguments = "--watchdog --force",
+            CreateNoWindow = true,
+            UseShellExecute = false,
+            RedirectStandardError = true,
+        })!;
+
+        string stderr = proc.StandardError.ReadToEnd();
+        Assert.True(proc.WaitForExit(10_000), "watchdog --force did not exit.");
+        Assert.Contains(proc.ExitCode, new[] { 0, 3, 5 });
+        Assert.DoesNotContain("Unhandled exception", stderr, StringComparison.OrdinalIgnoreCase);
+        if (proc.ExitCode == 5)
+        {
+            Assert.Contains("Access denied", stderr, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    [Fact]
     public async Task RestoreInternetExecutable_CleansStaleNrptAndRouteJournal()
     {
         string subKey = $@"Software\AegisWarpTest_{Guid.NewGuid():N}";

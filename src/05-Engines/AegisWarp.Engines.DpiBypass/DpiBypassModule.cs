@@ -23,6 +23,7 @@ public sealed class TransparentDpiBypassProxy : IDpiBypassEngine, IDpiPacketEngi
 {
     private readonly IAegisLogger _logger;
     private readonly IEncryptedDnsResolver? _dnsResolver;
+    private readonly IEchConfigResolver? _echResolver;
     private readonly INetShieldFilterEngine? _netShield;
     private readonly ISmartRoutingEngine? _smartRouter;
     private readonly YoutubeHttpsAdFilter _youtubeFilter;
@@ -47,10 +48,12 @@ public sealed class TransparentDpiBypassProxy : IDpiBypassEngine, IDpiPacketEngi
         IEncryptedDnsResolver? dnsResolver,
         INetShieldFilterEngine? netShield,
         ISmartRoutingEngine? smartRouter,
-        ILocalFilterCaManager? caManager = null)
+        ILocalFilterCaManager? caManager = null,
+        IEchConfigResolver? echResolver = null)
     {
         _logger = logger;
         _dnsResolver = dnsResolver;
+        _echResolver = echResolver;
         _netShield = netShield;
         _smartRouter = smartRouter;
         _youtubeFilter = new YoutubeHttpsAdFilter(caManager, logger);
@@ -793,6 +796,14 @@ public sealed class TransparentDpiBypassProxy : IDpiBypassEngine, IDpiPacketEngi
         {
             return [];
         }
+    }
+
+    // Encrypted Client Hello needs the split to stay inside the genuine ClientHello:
+    // once the record carrying the ECH extension is relayed, splitting a later
+    // handshake record would desync the encrypted handshake and break the session.
+    private static bool IsServerHelloRecord(ReadOnlySpan<byte> record)
+    {
+        return record.Length >= 6 && record[0] == 0x16 && record[5] == 0x02;
     }
 
     private async Task RelayInitialAndLoopAsync(
